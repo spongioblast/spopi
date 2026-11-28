@@ -238,6 +238,11 @@ export class ConvNav {
 
   // ── Private helpers ─────────────────────────────────────────────────────
 
+  #hiddenTurnCount() {
+    const value = Number(this.#messagesEl.dataset.hiddenTurns || 0);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
   /** Collect all (user, assistant?) turn pairs from the messages container. */
   #getConversations() {
     /** @type {ConvNavTurn[]} */
@@ -298,7 +303,10 @@ export class ConvNav {
       const dot = document.createElement("button");
       dot.type = "button";
       dot.className = "conv-nav-dot";
-      dot.setAttribute("aria-label", t("convNav.jump", { n: trackEl.children.length + 1 }));
+      dot.setAttribute(
+        "aria-label",
+        t("convNav.jump", { n: this.#hiddenTurnCount() + trackEl.children.length + 1 }),
+      );
       trackEl.appendChild(dot);
     }
     // Remove extra dots
@@ -312,7 +320,7 @@ export class ConvNav {
       if (!(dot instanceof HTMLElement)) return;
       dot.onclick = () => this.#jumpTo(this.#turns[i], i);
       dot.classList.toggle("active", i === activeIdx);
-      dot.setAttribute("aria-label", t("convNav.jump", { n: i + 1 }));
+      dot.setAttribute("aria-label", t("convNav.jump", { n: this.#hiddenTurnCount() + i + 1 }));
       dot.style.removeProperty("top");
       if (this.#hoveredIdx < 0) {
         // No wave when not hovering — keep all dots at their base CSS width

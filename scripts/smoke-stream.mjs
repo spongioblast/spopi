@@ -7,7 +7,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyTranscriptState, reduceTranscript } from "../public/app/chat/transcript-reducer.js";
-import { workRowLabel } from "../public/app/chat/transcript-turns.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piBin = join(
@@ -377,10 +376,11 @@ try {
   }
   const workRows = multiState.transcript.turns.filter((turn) => turn.work.steps.length > 0);
   assert(workRows.length === 1, `TOOL:multi work rows ${workRows.length}`);
+  const kinds = workRows[0].work.steps.map((step) => step.kind);
   assert(
-    workRowLabel(workRows[0]).includes("read 2 files") &&
-      workRowLabel(workRows[0]).includes("ran 1 command"),
-    `work row was ${workRowLabel(workRows[0])}`,
+    kinds.filter((kind) => kind === "read").length === 2 &&
+      kinds.filter((kind) => kind === "bash").length === 1,
+    `work steps were ${kinds.join(",")}`,
   );
 
   const longWait = rpc.collectUntil((frame) => frame.type === "agent_settled");

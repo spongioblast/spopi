@@ -4,6 +4,7 @@
 import { t } from "../i18n/i18n.js";
 import { classifyFilePath } from "./file-classify.js";
 import { isTabEditable } from "./file-preview-mode.js";
+import { toWorkspaceRelative } from "./review/review-sources.js";
 
 /**
  * @typedef {import("./file-preview-panel.js").FilePreviewPanel} FilePreviewPanel
@@ -24,7 +25,11 @@ export function mountFilePreviewToolbar(panel) {
   });
   panel._listen(controls.preview, "click", () => void panel._setMode("preview"));
   panel._listen(controls.edit, "click", () => void panel._setMode("edit"));
-  panel._listen(controls.diff, "click", () => void panel._setMode("diff"));
+  panel._listen(controls.diff, "click", () => {
+    const tab = panel.state.getActiveTab();
+    if (!tab || controls.diff?.disabled) return;
+    requestUncommittedDiff(tab.filePath, panel.workspaceRoot || "");
+  });
   const saveActive = () => {
     const tab = panel.state.getActiveTab();
     if (tab?.dirty) void panel._saveTab(tab.id);
@@ -114,7 +119,67 @@ export function mountFilePreviewToolbar(panel) {
       }
     ),
   );
+  panel._listen(document, "spopi-preview-no-diff", (event) => {
+    showNoDiffNotice(panel, event);
+  });
+  panel._listen(document, "spopi-git-repo-changed", () => panel._renderToolbar());
   panel._renderToolbar();
+}
+
+/**
+ * Project-relative path, forward slashes, as the Git host expects.
+ * @param {string} filePath
+ * @param {string} [workspaceRoot]
+ */
+export function requestUncommittedDiff(filePath, workspaceRoot = "") {
+  const path = toWorkspaceRelative(filePath, workspaceRoot);
+  if (!path) return;
+  document.dispatchEvent(
+    new CustomEvent("spopi-review-git-file", {
+      detail: {
+        path,
+        group: "head",
+        pathBytesBase64: utf8Base64(path),
+      },
+    }),
+  );
+}
+
+/**
+ * Base64 of the UTF-8 bytes. `btoa` alone is not UTF-8.
+ * Same steps as `encodeBase64` in the terminal tab, without loading xterm.
+ * @param {string} text
+ */
+function utf8Base64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * @param {FilePreviewPanel} panel
+ * @param {Event} event
+ */
+function showNoDiffNotice(panel, event) {
+  const detail = event instanceof CustomEvent ? event.detail : null;
+  const path =
+    detail && typeof detail === "object" && "path" in detail
+      ? String(/** @type {{ path?: unknown }} */ (detail).path ?? "")
+      : "";
+  const tab = panel.state.getActiveTab();
+  if (!tab) return;
+  const current = toWorkspaceRelative(tab.filePath, panel.workspaceRoot || "");
+  if (path && path !== current) return;
+  panel.transientStatus = t("files.preview.noDiff");
+  panel._renderToolbar();
+  setTimeout(() => {
+    if (panel.transientStatus !== t("files.preview.noDiff")) return;
+    panel.transientStatus = "";
+    panel._renderToolbar();
+  }, 2500);
 }
 
 /** @param {FilePreviewPanel} panel */
@@ -169,19 +234,12 @@ export function renderFilePreviewToolbar(panel) {
     contentType !== "convertible" &&
     ((contentType !== "markdown" && contentType !== "html") || tab.mode === "edit");
 
-  const hasDiff = tab
-    ? panel.gitDiffCache.has(tab.id) && panel.gitDiffCache.get(tab.id) !== null
-    : false;
+  const textFile =
+    hasText && contentType !== "image" && contentType !== "pdf" && contentType !== "convertible";
   if (controls.preview) {
     controls.preview.disabled = !hasText;
-    controls.preview.classList.toggle(
-      "active",
-      hasText && tab?.mode !== "edit" && tab?.mode !== "diff",
-    );
-    controls.preview.setAttribute(
-      "aria-pressed",
-      String(hasText && tab?.mode !== "edit" && tab?.mode !== "diff"),
-    );
+    controls.preview.classList.toggle("active", hasText && tab?.mode !== "edit");
+    controls.preview.setAttribute("aria-pressed", String(hasText && tab?.mode !== "edit"));
   }
   if (controls.edit) {
     controls.edit.disabled = !editable;
@@ -189,10 +247,11 @@ export function renderFilePreviewToolbar(panel) {
     controls.edit.setAttribute("aria-pressed", String(tab?.mode === "edit"));
   }
   if (controls.diff) {
-    controls.diff.disabled = !hasText;
-    controls.diff.title = hasDiff ? t("files.preview.diff") : t("files.preview.noDiff");
-    controls.diff.classList.toggle("active", tab?.mode === "diff");
-    controls.diff.setAttribute("aria-pressed", String(tab?.mode === "diff"));
+    const noDiff = panel.transientStatus === t("files.preview.noDiff");
+    controls.diff.disabled = !textFile;
+    controls.diff.title = noDiff ? t("files.preview.noDiff") : t("files.preview.diff");
+    controls.diff.classList.remove("active");
+    controls.diff.removeAttribute("aria-pressed");
   }
   const saveDisabled = !tab?.dirty || !editable || tab.saving;
   if (controls.save) controls.save.disabled = saveDisabled;
@@ -229,6 +288,7 @@ function toolbarStatus(panel, tab, editable) {
   if (tab.conflict) return t("files.preview.conflict");
   if (tab.saveError) return tab.saveError;
   if (tab.dirty) return t("files.unsaved.title");
+  if (tab.lossy) return t("files.preview.notUtf8");
   if (!editable) return t("files.preview.readOnly");
   return t("files.preview.saved");
 }

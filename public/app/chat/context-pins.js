@@ -3,6 +3,7 @@
 
 import { t } from "../i18n/i18n.js";
 import { confirmDialog } from "../ui/dialog.js";
+import { revealHistoryEntry } from "./history-window-host.js";
 
 /** @type {Map<string, Map<string, { id: string, text: string }>>} */
 const pinsBySession = new Map();
@@ -94,6 +95,7 @@ export async function dropContext(item, request, messages) {
     const error = /** @type {{ error?: unknown }} */ (result).error;
     throw new Error(typeof error === "string" ? error : "Drop failed");
   }
+  await revealHistoryEntry(id);
   for (const node of messages?.querySelectorAll(`[data-entry-id="${CSS.escape(id)}"]`) ?? []) {
     node.classList.add("context-dropped");
   }

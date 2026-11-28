@@ -1,6 +1,7 @@
 // ABOUTME: Tests workspace actions.
 // ABOUTME: Includes "the top button creates a project, then a session in it".
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mountCloseGuard } from "../shell/close-guard.js";
 import { onSessionCreated } from "./session-created-action.js";
 import { SessionSidebar } from "./session-sidebar.js";
 import { errorFromHostBody, loadOpenedPage, mountNewSessionButton } from "./workspace-actions.js";
@@ -13,6 +14,44 @@ describe("workspace actions", () => {
     loadOpenedPage("", navigate);
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith("http://127.0.0.1:57620/app/workspaces/w/sessions/s");
+  });
+
+  it("asks with the command dialog before navigating, and skips the native prompt after", async () => {
+    const listeners = new Set();
+    const guard = mountCloseGuard({
+      filePanel: {
+        activeDialogCancel: null,
+        state: { getTabs: () => [], subscribe: () => () => {} },
+        getCloseRisk: () => ({ dirtyFiles: [] }),
+        settleCloseRisk: async () => {},
+      },
+      terminalPanel: {
+        getCloseRisk: () => ({ terminalTabs: [{ terminalId: "t1", label: "zsh" }] }),
+        settleCloseRisk: async () => {},
+        subscribeCloseRisk: (fn) => {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+      },
+    });
+    const navigate = vi.fn();
+    const pending = loadOpenedPage(
+      "http://127.0.0.1:57620/app/workspaces/other/sessions/s",
+      navigate,
+    );
+    await vi.waitFor(() => {
+      expect(document.querySelector(".file-preview-dialog h3")?.textContent).toBe(
+        "shell.stopCommandTitle",
+      );
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    document.querySelector(".file-preview-dialog-button.danger")?.click();
+    await pending;
+    expect(navigate).toHaveBeenCalledTimes(1);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+    guard.destroy();
   });
 
   it("keeps the host error code when the body is an object", () => {

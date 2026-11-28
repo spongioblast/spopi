@@ -1,271 +1,324 @@
-// ABOUTME: Shared file/Git object-icon resolver backed by a curated, pinned
-// ABOUTME: vscode-material-icon-theme (MIT) SVG vocabulary, vendored locally.
+// ABOUTME: Resolves a file or folder name to a glyph and builds the inline SVG.
+// ABOUTME: Special name, then directory, then extension, then a plain file. No network, no emoji.
 
-// ABOUTME: Trusted fills/colors are part of object recognition — they are NOT forced to currentColor.
+import { FILE_TYPE_GLYPHS } from "./file-type-glyphs.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/**
- * Pinned vocabulary of file/Git object glyphs. Each entry maps an internal
- * resolver name to a trusted inline SVG definition (tag + attributes). These
- * are distinct from the local monochrome action-icon registry in icons.js:
- * Material object artwork keeps its own reviewed colors so folders, source
- * files, and config documents remain visually recognizable across both trees.
- *
- * Upstream source: vscode-material-icon-theme (MIT, PKief), release tag pinned
- * in `public/icons/material-file-theme/SOURCE.md`. Only the names required by
- * the integrated UI plan are vendored; no remote fetch, emoji fallback, or
- * Material asset is ever used for an action control.
- */
-const OBJECT_ICONS = {
-  folder: [
-    [
-      "path",
-      {
-        d: "M2 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z",
-        fill: "#90a4ae",
-      },
-    ],
-    ["path", { d: "M2 8h16v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z", fill: "#cfd8dc" }],
-  ],
-  "folder-open": [
-    ["path", { d: "M2 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2H2z", fill: "#90a4ae" }],
-    ["path", { d: "M2 8h18l-2.5 8.4A2 2 0 0 1 15.6 18H4a2 2 0 0 1-2-2z", fill: "#cfd8dc" }],
-  ],
-  "folder-git": [
-    [
-      "path",
-      {
-        d: "M2 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z",
-        fill: "#f1959b",
-      },
-    ],
-    ["path", { d: "M2 8h16v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z", fill: "#f7c6cb" }],
-  ],
-  "folder-git-open": [
-    ["path", { d: "M2 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2H2z", fill: "#f1959b" }],
-    ["path", { d: "M2 8h18l-2.5 8.4A2 2 0 0 1 15.6 18H4a2 2 0 0 1-2-2z", fill: "#f7c6cb" }],
-  ],
-  file: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#cfd8dc" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#90a4ae" }],
-  ],
-  ts: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#42a5f5" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#1e88e5" }],
-    [
-      "text",
-      {
-        x: 10,
-        y: 16,
-        "font-size": 7,
-        fill: "#fff",
-        "text-anchor": "middle",
-        "font-family": "monospace",
-        _text: "TS",
-      },
-    ],
-  ],
-  js: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#fdd835" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#f9a825" }],
-    [
-      "text",
-      {
-        x: 10,
-        y: 16,
-        "font-size": 7,
-        fill: "#3e2723",
-        "text-anchor": "middle",
-        "font-family": "monospace",
-        _text: "JS",
-      },
-    ],
-  ],
-  python: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#455a64" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#37474f" }],
-    ["path", { d: "M7 12h6l-1.5 4h-3z", fill: "#ffd54f" }],
-  ],
-  json: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#fdd835" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#f9a825" }],
-  ],
-  markdown: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#42a5f5" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#1e88e5" }],
-  ],
-  html: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#ef5350" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#e53935" }],
-  ],
-  css: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#42a5f5" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#1e88e5" }],
-  ],
-  yaml: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#ce93d8" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#ab47bc" }],
-  ],
-  toml: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#9ccc65" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#7cb342" }],
-  ],
-  shell: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#4db6ac" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#26a69a" }],
-  ],
-  rust: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#ef5350" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#c62828" }],
-  ],
-  image: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#7e57c2" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#5e35b1" }],
-    ["circle", { cx: 8.5, cy: 11, r: 1.4, fill: "#fff59d" }],
-    ["path", { d: "M5 18l3.5-4 2.5 3 3-4 3 5z", fill: "#d1c4e9" }],
-  ],
-  pdf: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#ef5350" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#c62828" }],
-    [
-      "text",
-      {
-        x: 10,
-        y: 16,
-        "font-size": 6,
-        fill: "#fff",
-        "text-anchor": "middle",
-        "font-family": "monospace",
-        _text: "PDF",
-      },
-    ],
-  ],
-  env: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#aed581" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#7cb342" }],
-  ],
-  lock: [
-    ["rect", { x: 4, y: 9, width: 13, height: 10, rx: 1.5, fill: "#fbc02d" }],
-    [
-      "path",
-      { d: "M6.5 9V7a3.5 3.5 0 0 1 7 0v2", fill: "none", stroke: "#f9a825", "stroke-width": 1.6 },
-    ],
-  ],
-  config: [
-    [
-      "path",
-      { d: "M5 2h8l5 5v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", fill: "#90a4ae" },
-    ],
-    ["path", { d: "M13 2l5 5h-5z", fill: "#607d8b" }],
-    ["circle", { cx: 8.5, cy: 13, r: 2.2, fill: "none", stroke: "#37474f", "stroke-width": 1.3 }],
-  ],
+/** Names the resolver can return. Each one has a glyph in file-type-glyphs.js. */
+export const FILE_TYPE_ICON_NAMES = Object.keys(FILE_TYPE_GLYPHS);
+
+/** @type {Record<string, string>} */
+const SPECIAL_DIRECTORIES = {
+  ".git": "folder-git",
+  ".github": "folder-git",
+  src: "folder-src",
+  source: "folder-src",
+  docs: "folder-docs",
+  doc: "folder-docs",
+  documentation: "folder-docs",
+  test: "folder-test",
+  tests: "folder-test",
+  __tests__: "folder-test",
+  spec: "folder-test",
+  specs: "folder-test",
+  node_modules: "folder-node",
+  ".vscode": "folder-vscode",
+  ".pi": "folder-pi",
 };
 
-const SPECIAL_NAMES = /** @type {Record<string, string>} */ ({
-  ".gitignore": "env",
-  ".env": "env",
-  "package.json": "json",
-  "bun.lock": "lock",
-  "bun.lockb": "lock",
-  "package-lock.json": "lock",
-  "yarn.lock": "lock",
-  "pnpm-lock.yaml": "lock",
-  dockerfile: "config",
-  "cargo.toml": "toml",
-  "tsconfig.json": "config",
-  "vite.config.js": "config",
-  "vite.config.ts": "config",
-});
+const SHELL_DOTFILES = new Set([
+  ".bashrc",
+  ".bash_profile",
+  ".bash_login",
+  ".zshrc",
+  ".zprofile",
+  ".zlogin",
+  ".profile",
+  ".kshrc",
+]);
 
-const EXTENSION_MAP = /** @type {Record<string, string>} */ ({
-  ts: "ts",
-  tsx: "ts",
-  mts: "ts",
-  cts: "ts",
-  js: "js",
-  jsx: "js",
-  mjs: "js",
-  cjs: "js",
-  py: "python",
-  json: "json",
-  jsonc: "json",
+const GIT_FILES = new Set([".gitignore", ".gitattributes", ".gitmodules", ".gitkeep", ".mailmap"]);
+
+const CONFIG_FILES = new Set([
+  "tsconfig.json",
+  "jsconfig.json",
+  "biome.json",
+  "biome.jsonc",
+  ".editorconfig",
+  ".npmrc",
+  ".nvmrc",
+  ".babelrc",
+]);
+
+/** @type {Record<string, string>} */
+const EXTENSION_MAP = {
   md: "markdown",
   markdown: "markdown",
-  html: "html",
-  htm: "html",
-  css: "css",
-  scss: "css",
-  sass: "css",
-  yaml: "yaml",
-  yml: "yaml",
-  toml: "toml",
+  mdx: "markdown",
+  txt: "text",
+  text: "text",
+  log: "log",
+  sqlite: "database",
+  sqlite3: "database",
+  db: "database",
+  sql: "sql",
   sh: "shell",
   bash: "shell",
   zsh: "shell",
-  rs: "rust",
+  fish: "shell",
+  ksh: "shell",
+  ps1: "shell",
+  psm1: "shell",
+  psd1: "shell",
+  bat: "shell",
+  cmd: "shell",
+  json: "json",
+  jsonc: "json",
+  json5: "json",
+  yaml: "config",
+  yml: "config",
+  toml: "config",
+  ini: "config",
+  cfg: "config",
+  conf: "config",
+  properties: "config",
+  lock: "lock",
+  lockb: "lock",
+  env: "env",
   png: "image",
   jpg: "image",
   jpeg: "image",
   gif: "image",
   webp: "image",
   ico: "image",
-  svg: "image",
+  bmp: "image",
+  avif: "image",
+  heic: "image",
+  tif: "image",
+  tiff: "image",
+  svg: "svg",
+  mp4: "video",
+  mov: "video",
+  webm: "video",
+  mkv: "video",
+  avi: "video",
+  m4v: "video",
+  mp3: "audio",
+  wav: "audio",
+  ogg: "audio",
+  flac: "audio",
+  aac: "audio",
+  m4a: "audio",
+  zip: "archive",
+  tar: "archive",
+  gz: "archive",
+  tgz: "archive",
+  bz2: "archive",
+  xz: "archive",
+  "7z": "archive",
+  rar: "archive",
+  jar: "archive",
   pdf: "pdf",
-  env: "env",
-  lock: "lock",
-});
+  doc: "word",
+  docx: "word",
+  odt: "word",
+  rtf: "word",
+  xls: "sheet",
+  xlsx: "sheet",
+  xlsm: "sheet",
+  ods: "sheet",
+  csv: "sheet",
+  tsv: "sheet",
+  ppt: "slides",
+  pptx: "slides",
+  odp: "slides",
+  html: "markup",
+  htm: "markup",
+  xhtml: "markup",
+  xml: "markup",
+  css: "css",
+  scss: "css",
+  sass: "css",
+  less: "css",
+  js: "js",
+  mjs: "js",
+  cjs: "js",
+  jsx: "react",
+  ts: "ts",
+  mts: "ts",
+  cts: "ts",
+  tsx: "react",
+  py: "python",
+  pyw: "python",
+  pyi: "python",
+  rs: "rust",
+  go: "go",
+  java: "java",
+  kt: "kotlin",
+  kts: "kotlin",
+  c: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  "c++": "cpp",
+  cs: "csharp",
+  h: "header",
+  hh: "header",
+  hpp: "header",
+  hxx: "header",
+  "h++": "header",
+  rb: "ruby",
+  php: "php",
+  swift: "swift",
+  lua: "lua",
+  vue: "vue",
+  svelte: "svelte",
+  ipynb: "notebook",
+  ttf: "font",
+  otf: "font",
+  woff: "font",
+  woff2: "font",
+  exe: "binary",
+  dll: "binary",
+  so: "binary",
+  dylib: "binary",
+  bin: "binary",
+  wasm: "binary",
+  pem: "cert",
+  crt: "cert",
+  cer: "cert",
+  key: "cert",
+  p12: "cert",
+  pfx: "cert",
+  diff: "diff",
+  patch: "diff",
+  mk: "makefile",
+};
 
 /**
- * Resolve the object-icon name for a file/folder descriptor. Precedence:
- * exact special filename > directory state (with .git/.github variants) >
- * extension > generic file fallback. The result is stable across File Browser,
- * Git Panel and File Preview tabs.
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isReadme(name) {
+  return name === "readme" || name.startsWith("readme.") || name.startsWith("readme-");
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isLicense(name) {
+  return /^(license|licence|copying|unlicense)(\.|-|_|$)/.test(name);
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isDocker(name) {
+  if (name === "dockerfile" || name.startsWith("dockerfile.")) return true;
+  if (name === "containerfile" || name.startsWith("containerfile.")) return true;
+  if (name === ".dockerignore") return true;
+  return (
+    name === "compose.yml" ||
+    name === "compose.yaml" ||
+    name === "docker-compose.yml" ||
+    name === "docker-compose.yaml" ||
+    name.startsWith("docker-compose.")
+  );
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isMakefile(name) {
+  return name === "makefile" || name === "gnumakefile" || name.startsWith("makefile.");
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isEnvFile(name) {
+  return name === ".env" || name.startsWith(".env.") || name.startsWith(".env-");
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isLockFile(name) {
+  return (
+    name.endsWith(".lock") ||
+    name.endsWith(".lockb") ||
+    name.endsWith("-lock.json") ||
+    name.endsWith("-lock.yaml") ||
+    name.endsWith("-lock.yml") ||
+    name === "shrinkwrap.json" ||
+    name === "npm-shrinkwrap.json" ||
+    name === "go.sum"
+  );
+}
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isConfigFile(name) {
+  if (CONFIG_FILES.has(name)) return true;
+  if (name.includes(".config.")) return true;
+  return (
+    name.startsWith(".eslintrc") || name.startsWith(".prettierrc") || name.startsWith(".babelrc")
+  );
+}
+
+/**
+ * File-only names. A directory keeps a folder glyph even when the name matches.
+ * @param {string} name
+ * @returns {string}
+ */
+function specialFile(name) {
+  if (isReadme(name)) return "readme";
+  if (isLicense(name)) return "license";
+  if (isDocker(name)) return "docker";
+  if (isMakefile(name)) return "makefile";
+  if (GIT_FILES.has(name)) return "git";
+  if (isEnvFile(name)) return "env";
+  if (name.endsWith(".d.ts")) return "ts";
+  if (isLockFile(name)) return "lock";
+  if (SHELL_DOTFILES.has(name)) return "shell";
+  if (isConfigFile(name)) return "config";
+  if (name === "gemfile" || name === "rakefile") return "ruby";
+  if (name === "go.mod") return "go";
+  return "";
+}
+
+/**
+ * @param {string} name
+ * @param {boolean} expanded
+ * @returns {string}
+ */
+function specialDirectory(name, expanded) {
+  const base = SPECIAL_DIRECTORIES[name];
+  if (!base) return "";
+  return expanded ? `${base}-open` : base;
+}
+
+/**
+ * @param {string} name
+ * @returns {string}
+ */
+function extensionOf(name) {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "";
+  return name.slice(dot + 1);
+}
+
+/**
+ * Icon name for a file or folder. Special file or folder name, then a generic
+ * directory, then the extension, then the plain file. Matching is case-insensitive.
  * @param {object} [descriptor]
  * @param {string} [descriptor.name]
  * @param {boolean} [descriptor.isDirectory]
@@ -274,33 +327,26 @@ const EXTENSION_MAP = /** @type {Record<string, string>} */ ({
  */
 export function resolveFileTypeIcon({ name, isDirectory = false, expanded = false } = {}) {
   const lower = (name || "").toLowerCase();
-  if (isDirectory) {
-    if (lower === ".git" || lower === ".github") {
-      return expanded ? "folder-git-open" : "folder-git";
-    }
-    return expanded ? "folder-open" : "folder";
-  }
-  if (SPECIAL_NAMES[lower]) return SPECIAL_NAMES[lower];
-  const ext = lower.split(".").pop() || "";
-  if (EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
+  const special = isDirectory ? specialDirectory(lower, expanded) : specialFile(lower);
+  if (special) return special;
+  if (isDirectory) return expanded ? "folder-open" : "folder";
+  const ext = extensionOf(lower);
+  if (ext && EXTENSION_MAP[ext]) return EXTENSION_MAP[ext];
   return "file";
 }
 
 /**
- * Build a trusted local SVG element for the resolved object-icon name.
- * Material artwork keeps its reviewed colors (no currentColor forcing); the
- * element is `aria-hidden` and sized to the requested box (default 16px).
- * @param {string | { name?: string, isDirectory?: boolean, expanded?: boolean, kind?: string }} descriptor
+ * Trusted inline SVG for a resolved icon name, or for a file/folder descriptor.
+ * A string is an icon name, not a filename. Unknown names use the plain file.
+ * Colours stay on the artwork. The element is aria-hidden and defaults to 16px.
+ * @param {string | { name?: string, isDirectory?: boolean, expanded?: boolean }} descriptor
  * @param {object} [options]
  * @param {number} [options.size]
  * @returns {SVGSVGElement}
  */
 export function createFileTypeIcon(descriptor, { size = 16 } = {}) {
   const iconName = typeof descriptor === "string" ? descriptor : resolveFileTypeIcon(descriptor);
-  const icons = /** @type {Record<string, Array<[string, Record<string, string>]>>} */ (
-    /** @type {unknown} */ (OBJECT_ICONS)
-  );
-  const definition = icons[iconName] || icons.file;
+  const definition = FILE_TYPE_GLYPHS[iconName] || FILE_TYPE_GLYPHS.file;
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", String(size));
@@ -308,15 +354,12 @@ export function createFileTypeIcon(descriptor, { size = 16 } = {}) {
   svg.setAttribute("viewBox", "0 0 20 20");
   svg.setAttribute("focusable", "false");
   for (const [tag, attributes] of definition) {
-    const el = document.createElementNS(SVG_NS, tag);
+    const node = document.createElementNS(SVG_NS, tag);
     for (const [key, value] of Object.entries(attributes)) {
-      if (key === "_text") {
-        el.textContent = String(value);
-      } else {
-        el.setAttribute(key, String(value));
-      }
+      if (key === "_text") node.textContent = String(value);
+      else node.setAttribute(key, String(value));
     }
-    svg.appendChild(el);
+    svg.appendChild(node);
   }
   return svg;
 }

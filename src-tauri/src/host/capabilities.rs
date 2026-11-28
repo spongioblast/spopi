@@ -374,6 +374,9 @@ mod tests {
             "pick_skill_folder",
             "surf_extension_path",
             "surf_connect",
+            "surf_status",
+            "read_package_config",
+            "write_package_config",
             "open_browser_extensions",
             "engine_scrape",
         ];

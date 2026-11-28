@@ -5,6 +5,7 @@ import { registerContextBudget } from "./bridge/context-budget";
 import { registerContextDrop } from "./bridge/context-drop";
 import { registerCustomUiBridge } from "./bridge/custom-ui-bridge";
 import { registerHostUiCapabilityReporter } from "./bridge/host-ui-capabilities";
+import { registerImageHistory } from "./bridge/image-history";
 import { startOrphanWatchdog } from "./bridge/orphan-watchdog";
 import { registerPackageHealth } from "./bridge/package-health-handlers";
 import projectTrust from "./bridge/project-trust";
@@ -35,6 +36,8 @@ export default function spopiBridge(pi: ExtensionAPI) {
   projectTrust(pi);
   registerAutomaticSessionTitle(pi);
   registerContextDrop(pi);
+  // After the drop filter: it maps context messages to session entries by object identity.
+  registerImageHistory(pi);
   // Bridges `ctx.ui.custom()` overlays into the WebView; pi's RPC stub would
   // otherwise leave any extension awaiting one blocked forever.
   registerCustomUiBridge(pi);

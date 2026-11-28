@@ -1,6 +1,5 @@
-// ABOUTME: Normalizes a search query and groups hits by file.
-// ABOUTME: The search itself is requested from the host.
-// ABOUTME: Query helpers and hit grouping for the ripgrep Search rail panel.
+// ABOUTME: Search query helpers and hit grouping for Find in files.
+// ABOUTME: The host runs the search; this module only shapes the request.
 
 import { search } from "../transport/workspace-http.js";
 
@@ -33,14 +32,47 @@ export function groupHitsByFile(hits = []) {
 }
 
 /**
- * @param {{ query?: unknown, workspaceId?: string, fetchImpl?: typeof fetch }} [options]
+ * @param {{
+ *   query?: unknown,
+ *   workspaceId?: string,
+ *   fetchImpl?: typeof fetch,
+ *   caseSensitive?: boolean,
+ *   wholeWord?: boolean,
+ *   regex?: boolean,
+ *   names?: boolean,
+ * }} [options]
  */
-export async function searchWorkspace({ query, workspaceId, fetchImpl = fetch } = {}) {
+export async function searchWorkspace({
+  query,
+  workspaceId,
+  fetchImpl = fetch,
+  caseSensitive = false,
+  wholeWord = false,
+  regex = false,
+  names = false,
+} = {}) {
   const q = normalizeSearchQuery(query);
   if (!q) return { query: q, hits: [], backend: "none", truncated: false };
-  const response = await search(q, { workspaceId, fetchImpl });
+  const response = await search(q, {
+    workspaceId,
+    fetchImpl,
+    caseSensitive,
+    wholeWord,
+    regex,
+    names,
+  });
   if (!response.ok) {
-    throw new Error("search_failed");
+    let code = "search_failed";
+    try {
+      const body = await response.json();
+      if (body && typeof body === "object" && "error" in body) {
+        const error = /** @type {{ error?: { code?: unknown } }} */ (body).error;
+        if (error && typeof error.code === "string" && error.code) code = error.code;
+      }
+    } catch {
+      // The status already says the search failed.
+    }
+    throw new Error(code);
   }
   return response.json();
 }

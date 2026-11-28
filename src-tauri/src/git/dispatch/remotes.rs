@@ -12,14 +12,12 @@ pub(super) fn push(request: GitRequest) -> DispatchResult {
     let events = request.events.clone();
     let owner = request.owner.to_owned();
     let event_request_id = request.request_id.to_owned();
-    let generation = request.generation;
     let root = request.root;
     tokio::task::spawn_blocking(move || {
         let frame = match service.push(&root) {
             Ok(outcome) => json!({
                 "type": "git_push_result",
                 "requestId": event_request_id,
-                "workspaceGeneration": generation,
                 "status": "succeeded",
                 "remote": outcome.remote,
                 "branch": outcome.branch,
@@ -29,7 +27,6 @@ pub(super) fn push(request: GitRequest) -> DispatchResult {
             Err(error) => json!({
                 "type": "git_push_result",
                 "requestId": event_request_id,
-                "workspaceGeneration": generation,
                 "status": "failed",
                 "error": error,
             }),
@@ -39,7 +36,6 @@ pub(super) fn push(request: GitRequest) -> DispatchResult {
     Ok(json!({
         "type": "git_push_started",
         "requestId": request.request_id,
-        "workspaceGeneration": generation,
     }))
 }
 
@@ -67,7 +63,6 @@ pub(super) fn branches(request: &GitRequest) -> DispatchResult {
     Ok(json!({
         "type": "git_branches",
         "requestId": request.request_id,
-        "workspaceGeneration": request.generation,
         "branches": branches,
     }))
 }
@@ -106,7 +101,6 @@ pub(super) fn list_remotes(request: &GitRequest) -> DispatchResult {
     Ok(json!({
         "type": "git_remotes",
         "requestId": request.request_id,
-        "workspaceGeneration": request.generation,
         "remotes": remotes,
     }))
 }

@@ -16,6 +16,11 @@ try {
   );
   await page.locator("html[data-host-connected='1']").waitFor({ timeout: 20000 });
   await page.locator("#status-text", { hasText: "Connected" }).waitFor({ timeout: 60000 });
+  // The runtime adopts temporary-* as Pi's session id after Connected. That is
+  // the same chat. Wait until it has settled so the click is what we measure.
+  await page.waitForFunction(() => !location.pathname.includes("/sessions/temporary-"), null, {
+    timeout: 60000,
+  });
   const before = page.url();
   await page.locator("#open-in-terminal-btn").click();
   const result = await page

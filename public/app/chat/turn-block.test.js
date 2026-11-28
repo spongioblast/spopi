@@ -1,55 +1,13 @@
-// ABOUTME: Quiet turn rendering collapses several tool calls into one work row.
+// ABOUTME: Tests the Review card under a turn and extension notices.
 // ABOUTME: The Review button is present when the turn changed a file.
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { emptyTranscriptState, reduceTranscript } from "./transcript-reducer.js";
 import {
   chatChangedPaths,
   forgetChangedPaths,
   mountReviewCard,
-  mountTurnBlock,
   paintExtensionNotice,
 } from "./turn-block.js";
-
-const dir = dirname(fileURLToPath(import.meta.url));
-
-function replay(name) {
-  const events = JSON.parse(readFileSync(join(dir, "fixtures", name), "utf8"));
-  return events.reduce((state, event) => reduceTranscript(state, event), emptyTranscriptState());
-}
-
-describe("mountTurnBlock", () => {
-  it("renders TOOL:multi as one work row", () => {
-    const state = replay("tool-multi.json");
-    const root = document.createElement("div");
-    mountTurnBlock(root, { turn: state.transcript.turns[0], messages: state.transcript.messages });
-    const rows = root.querySelectorAll(".turn-block-work-row");
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toBe("Worked for 1s · read 2 files · ran 1 command");
-    expect(root.querySelector(".turn-block-answer")?.textContent).toBe("Work done.");
-    expect(root.querySelector(".turn-block-review")).toBeNull();
-  });
-
-  it("renders a changed-files review button for TOOL:write", () => {
-    const state = replay("tool-write.json");
-    const root = document.createElement("div");
-    let reviewed = 0;
-    mountTurnBlock(root, {
-      turn: state.transcript.turns[0],
-      messages: state.transcript.messages,
-      onReview: () => {
-        reviewed += 1;
-      },
-    });
-    const button = root.querySelector(".turn-block-review");
-    expect(button?.textContent).toContain("Changed 1 file");
-    button?.dispatchEvent(new MouseEvent("click"));
-    expect(reviewed).toBe(1);
-  });
-});
 
 describe("mountReviewCard", () => {
   it("replaces an earlier card for the same prompt", () => {

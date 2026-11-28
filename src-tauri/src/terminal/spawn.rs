@@ -19,6 +19,9 @@ use crate::terminal::registry::{CloseLease, TerminalKey};
 pub(in crate::terminal) const INITIAL_COLS: u16 = 80;
 pub(in crate::terminal) const INITIAL_ROWS: u16 = 24;
 const READ_BUF_BYTES: usize = 8 * 1024;
+/// ConPTY's startup cursor-position request, and the top-left answer.
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+const CURSOR_AT_TOP_LEFT: &[u8] = b"\x1b[1;1R";
 
 pub(in crate::terminal) struct Spawned {
     master: Box<dyn MasterPty + Send>,
@@ -146,6 +149,7 @@ impl TerminalManager {
                 master,
                 writer,
                 child: Some(child),
+                startup_checked: false,
                 #[cfg(windows)]
                 job,
             },
@@ -174,6 +178,7 @@ impl TerminalManager {
                 reader,
             );
         });
+        self.note_terminal_activity();
     }
 
     /// Drop a spawned PTY without registry bookkeeping. Used when commit_running
@@ -233,6 +238,24 @@ impl TerminalManager {
             .registry
             .finish_close(key, &lease.terminal_id, lease.generation);
     }
+
+    /// Answer ConPTY's startup cursor query once, and drop it from `chunk`.
+    /// The shell does not start until this reply arrives. The window's first
+    /// paint is a replay, which does not answer, so the host must.
+    fn answer_startup_cursor_query(&self, terminal_id: &str, generation: u64, chunk: &mut Vec<u8>) {
+        let mut live = super::recover_lock(&self.inner.live);
+        let Some(terminal) = live
+            .get_mut(terminal_id)
+            .filter(|terminal| terminal.generation == generation)
+        else {
+            return;
+        };
+        if !take_startup_cursor_query(&mut terminal.startup_checked, chunk) {
+            return;
+        }
+        let _ = terminal.writer.write_all(CURSOR_AT_TOP_LEFT);
+        let _ = terminal.writer.flush();
+    }
 }
 
 fn run_reader(
@@ -248,7 +271,14 @@ fn run_reader(
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                let chunk = buf[..n].to_vec();
+                let mut chunk = buf[..n].to_vec();
+                // Answer before the bytes are journaled. The window replays this
+                // first chunk and does not answer a query it replays, so ConPTY
+                // would wait forever and the shell would never print a prompt.
+                manager.answer_startup_cursor_query(&terminal_id, generation, &mut chunk);
+                if chunk.is_empty() {
+                    continue;
+                }
                 let Some(sequence) =
                     manager.append_output_if_current(&terminal_id, generation, &chunk)
                 else {
@@ -378,6 +408,7 @@ fn report_exit(
             }
         }),
     );
+    manager.note_terminal_activity();
 }
 
 #[cfg(unix)]
@@ -422,6 +453,38 @@ fn kill_process_tree(
     let _ = child.wait();
 }
 
+/// True when the PTY's first chunk holds ConPTY's startup cursor query; that
+/// copy is removed so xterm cannot reply a second time. Only the first chunk
+/// counts (`checked` is set by it), and only on Windows: any later query, and
+/// every query elsewhere, stays for xterm to answer with the real position.
+fn take_startup_cursor_query(checked: &mut bool, chunk: &mut Vec<u8>) -> bool {
+    if *checked || chunk.is_empty() {
+        return false;
+    }
+    *checked = true;
+    if !cfg!(windows)
+        || !chunk
+            .windows(CURSOR_QUERY.len())
+            .any(|window| window == CURSOR_QUERY)
+    {
+        return false;
+    }
+    let mut kept = Vec::with_capacity(chunk.len());
+    let mut index = 0;
+    while index < chunk.len() {
+        if index + CURSOR_QUERY.len() <= chunk.len()
+            && &chunk[index..index + CURSOR_QUERY.len()] == CURSOR_QUERY
+        {
+            index += CURSOR_QUERY.len();
+            continue;
+        }
+        kept.push(chunk[index]);
+        index += 1;
+    }
+    *chunk = kept;
+    true
+}
+
 /// Terminate a live terminal's process tree, using the platform's Job Object
 /// (Windows) or process-group (Unix) mechanism. Consumes the handle.
 pub(in crate::terminal) fn kill_live_terminal(lt: LiveTerminal) {
@@ -431,5 +494,45 @@ pub(in crate::terminal) fn kill_live_terminal(lt: LiveTerminal) {
     let job: Option<isize> = None;
     if let Some(child) = lt.child {
         kill_process_tree(&*lt.master, child, job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_startup_cursor_query;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_startup_cursor_query_is_removed_once() {
+        let mut checked = false;
+        let mut chunk = b"\x1b[?9001h\x1b[6n\x1b[?25h".to_vec();
+        assert!(take_startup_cursor_query(&mut checked, &mut chunk));
+        assert_eq!(chunk, b"\x1b[?9001h\x1b[?25h");
+
+        let mut later = b"ready\x1b[6n".to_vec();
+        assert!(!take_startup_cursor_query(&mut checked, &mut later));
+        assert_eq!(later, b"ready\x1b[6n");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn outside_windows_the_query_is_left_for_xterm() {
+        let mut checked = false;
+        let mut chunk = b"\x1b[6n".to_vec();
+        assert!(!take_startup_cursor_query(&mut checked, &mut chunk));
+        assert_eq!(chunk, b"\x1b[6n");
+    }
+
+    #[test]
+    fn only_the_first_chunk_can_hold_the_startup_query() {
+        let mut checked = false;
+        let mut chunk = b"prompt".to_vec();
+        assert!(!take_startup_cursor_query(&mut checked, &mut chunk));
+        assert!(checked);
+        assert_eq!(chunk, b"prompt");
+
+        let mut later = b"\x1b[6n".to_vec();
+        assert!(!take_startup_cursor_query(&mut checked, &mut later));
+        assert_eq!(later, b"\x1b[6n");
     }
 }

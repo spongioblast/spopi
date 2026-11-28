@@ -121,8 +121,7 @@ function details(server, tools) {
     server.toolExposure && typeof server.toolExposure === "object"
       ? /** @type {Record<string, string>} */ (server.toolExposure)
       : {};
-  // Pi 1.2+ reports `resources: true`; older Pi reported a count.
-  const offersResources = server.resources === true || Number(server.resources) > 0;
+  const offersResources = server.resources === true;
   const extra = [
     tools
       .map((tool) =>

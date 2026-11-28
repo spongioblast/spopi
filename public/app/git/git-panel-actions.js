@@ -65,16 +65,14 @@ export const gitPanelActions = {
   /** @param {unknown} error */
   applyAiFailure(error) {
     this.pendingAiRequestId = null;
-    // Spec: AI failure/timeout must still open the commit dialog with an empty
-    // message so the user can write one by hand. If no AI snapshot exists yet,
-    // fall back to the current status snapshot so the commit can still bind to
-    // a snapshotId, HEAD and index tree.
-    if (!this.aiSnapshot?.snapshotId && this.snapshot?.snapshotId) {
+    // An AI failure still opens the commit dialog with an empty message so the
+    // user can write one. Without an AI result, bind the commit to the status
+    // the panel is showing.
+    if (!this.aiSnapshot && this.snapshot) {
       this.aiSnapshot = {
-        snapshotId: this.snapshot.snapshotId,
         headState: this.snapshot.headState,
-        headOid: this.snapshot.headOid,
-        indexTreeOid: this.snapshot.indexTreeOid,
+        headOid: this.snapshot.headOid ?? null,
+        indexTreeOid: this.snapshot.indexTreeOid ?? null,
       };
     }
     this.commitMessage = this.commitMessage || "";
@@ -82,21 +80,18 @@ export const gitPanelActions = {
     this.identityState = createIdentityState();
     this.openCommitDialog();
   },
-  /** @param {string | null | undefined} token */
-  applyConfirmationToken(token) {
-    this.pendingConfirmationToken = token || null;
-    // A confirmation-required response means the first commit attempt was
-    // accepted-but-pending, not failed. End the in-progress state so the
-    // dialog becomes editable and the submit button is re-enabled for the
-    // user to explicitly confirm.
+  applyPartialConfirmation() {
+    this.pendingConfirmPartial = true;
+    // The first commit attempt was accepted-but-pending, not failed. End the
+    // in-progress state so the dialog becomes editable and the submit button
+    // is re-enabled for the user to confirm.
     this.commitInProgress = false;
     if (this.commitDialog) {
-      // Re-render the dialog so the confirmation notice appears.
       this.openCommitDialog();
     }
   },
   openCommitDialog() {
-    if (!this.aiSnapshot?.snapshotId) return;
+    if (!this.aiSnapshot) return;
     this.closeCommitDialog();
     const overlay = document.createElement("div");
     overlay.className = "ui-overlay git-commit-dialog-overlay";
@@ -123,7 +118,7 @@ export const gitPanelActions = {
       error.textContent = this.aiError;
       dialog.append(error);
     }
-    if (this.pendingConfirmationToken) {
+    if (this.pendingConfirmPartial) {
       const notice = document.createElement("p");
       notice.className = "git-commit-confirmation";
       notice.textContent = t("git.confirmationRequired");
@@ -215,15 +210,20 @@ export const gitPanelActions = {
       this.setCommitInProgress(false);
       this.aiSnapshot = null;
       this.commitMessage = "";
-      this.pendingConfirmationToken = null;
+      this.pendingConfirmPartial = false;
       this.pendingCommitRequestId = null;
       return;
     }
     // failed / outcomeUnknown: end the spinner but keep the user's message so
-    // they can read the error and retry. Do not clear aiSnapshot — the commit
-    // may be retried against the same snapshot once the user fixes the cause.
+    // they can read the error and retry. Keep the HEAD and index the dialog
+    // is bound to, unless the staged files themselves moved.
     this.commitInProgress = false;
     this.pendingCommitRequestId = null;
+    if (result?.error === "staged changed") {
+      this.pendingConfirmPartial = false;
+      void this.noteStagedChanged();
+      return;
+    }
     if (status === "outcomeUnknown") {
       this.aiError = t("git.outcomeUnknown");
     } else if (!this.showIdentityProblem(result?.error)) {
@@ -233,14 +233,38 @@ export const gitPanelActions = {
   },
   /** @param {unknown} error */
   applyCommitFailure(error) {
-    // A commit failure (stale snapshot, hook rejection, token error) must not
-    // leave the dialog permanently disabled. End the in-progress state,
-    // surface the error, and keep the user's message so they can retry.
+    // A commit failure must not leave the dialog permanently disabled. End the
+    // in-progress state, drop the request, and keep the user's message.
     this.commitInProgress = false;
+    this.pendingCommitRequestId = null;
+    this.pendingConfirmPartial = false;
+    if (error === "staged changed") {
+      void this.noteStagedChanged();
+      return;
+    }
     if (!this.showIdentityProblem(error)) {
       this.aiError = /** @type {string} */ (error || t("git.aiFailed"));
     }
     if (this.commitDialog) this.openCommitDialog();
+  },
+  /** Refresh the commit's HEAD and index, and tell the user the stage moved. */
+  async noteStagedChanged() {
+    this.aiError = t("git.stagedChanged");
+    if (this.commitDialog) this.openCommitDialog();
+    const frame = await this.client?.sendAndAwait?.({ type: "status" });
+    const snapshot =
+      frame && typeof frame === "object" && "snapshot" in frame
+        ? /** @type {{ snapshot?: { headState?: string, headOid?: string | null, indexTreeOid?: string | null } }} */ (
+            frame
+          ).snapshot
+        : null;
+    if (snapshot && typeof snapshot === "object" && this.aiSnapshot) {
+      this.aiSnapshot = {
+        headState: snapshot.headState,
+        headOid: snapshot.headOid ?? null,
+        indexTreeOid: snapshot.indexTreeOid ?? null,
+      };
+    }
   },
   /** A name and email typed into the dialog go to Git's config before the commit runs. */
   async submitCommit() {
@@ -265,18 +289,18 @@ export const gitPanelActions = {
   },
   /**
    * @param {string} [message]
-   * @param {string | null} [confirmationToken]
    * @this {any}
    */
-  commit(message = this.commitMessage, confirmationToken = this.pendingConfirmationToken) {
-    if (!this.aiSnapshot?.snapshotId || !message.trim()) return null;
+  commit(message = this.commitMessage) {
+    if (!this.aiSnapshot || !String(message ?? "").trim()) return null;
     this.setCommitInProgress(true);
-    const requestId = this.client?.commit(
-      this.aiSnapshot.snapshotId,
+    const requestId = this.client?.commit({
       message,
-      confirmationToken,
-      this.amend,
-    );
+      expectedHeadOid: this.aiSnapshot.headOid ?? null,
+      expectedIndexTreeOid: this.aiSnapshot.indexTreeOid ?? null,
+      confirmPartial: this.pendingConfirmPartial === true,
+      amend: this.amend === true,
+    });
     this.pendingCommitRequestId = requestId || null;
     return requestId;
   },
@@ -320,6 +344,7 @@ export const gitPanelActions = {
     if (error === "push_no_remote") return t("git.pushNoRemote");
     if (error === "pull_no_upstream") return t("git.pullNoUpstream");
     if (error === "busy") return t("git.pushBusy");
+    if (error === "stale path") return t("git.stalePath");
     const text = typeof error === "string" ? error.trim() : "";
     return text || t("git.pushFailed");
   },
@@ -387,7 +412,6 @@ export const gitPanelActions = {
    * @param {string | null} [contextGroup]
    */
   write(operation, entries = [], contextGroup = null) {
-    const snapshotId = this.snapshot?.snapshotId;
     // The caller supplies the group context (the group the user clicked in).
     // Do NOT expand a partial-stage entry into all its groups: staging from
     // the Changes group must send group="changes", not also "staged".
@@ -395,9 +419,12 @@ export const gitPanelActions = {
       .map((entry) => ({
         group: contextGroup || this.groupsFor(entry)[0],
         pathBytesBase64: entry.pathBytesBase64,
-        originalPathBytesBase64: entry.originalPathBytesBase64,
+        originalPathBytesBase64: entry.originalPathBytesBase64 ?? null,
+        xy: entry.xy ?? null,
+        entryKind: entry.entryKind,
+        submodule: entry.submodule ?? null,
       }))
-      .filter((entry) => entry.pathBytesBase64);
+      .filter((entry) => entry.pathBytesBase64 && entry.entryKind);
     /** @type {Record<GitWriteOperation, Set<string>>} */
     const allowedGroups = {
       stage: new Set(["changes", "untracked", "conflicted"]),
@@ -406,12 +433,12 @@ export const gitPanelActions = {
     };
     if (operation !== "stage" && operation !== "unstage" && operation !== "discard") return null;
     if (
-      !snapshotId ||
+      !this.snapshot ||
       selected.length === 0 ||
       !allowedGroups[operation] ||
       selected.some((entry) => !allowedGroups[operation].has(entry.group || ""))
     )
       return null;
-    return this.client?.write(operation, snapshotId, selected);
+    return this.client?.write(operation, selected);
   },
 };

@@ -20,7 +20,7 @@
       "checkLater": "La comprobación no terminó. Mira Ajustes → Dependencias.",
       "toolsReady": "npm y el navegador están listos. Probar todo en Ajustes → Dependencias comprueba el resto.",
       "packagesTitle": "Paquetes recomendados",
-      "packagesBody": "Instálalos desde Ajustes → Paquetes → Recomendadas. Añaden revisión y deshacer por turno, diagnósticos, subagentes y worktrees. Instalar necesita npm.",
+      "packagesBody": "Instálalos desde Ajustes → Paquetes → Recomendadas. Añaden revisión y deshacer por turno, subagentes y traer páginas. Surf, para tu propio navegador, también está en la lista y se instala aparte.",
       "packagesAction": "Abrir Paquetes",
       "npmRequired": "Obligatorio: npm (Node.js)",
       "npmRequiredBody": "Pi instala paquetes con npm, y en este equipo no funciona.",
@@ -83,11 +83,13 @@
     "pushDetachedHead": "No se puede hacer push desde un HEAD desacoplado. Cambia primero a una rama.",
     "pushNoRemote": "Este repositorio no tiene ningún remoto configurado.",
     "pushBusy": "Ya hay otra operación de Git en curso en este proyecto. Inténtalo de nuevo en un momento.",
+    "stalePath": "Ese archivo cambió desde que se mostró esta lista. Vuelve a mirarla e inténtalo de nuevo.",
     "commit": "Confirmar",
     "stats": "+{additions} −{deletions} · Preparado {staged} · Cambios {changes} · Sin seguimiento {untracked}",
     "summary": "{branch} · {upstream} · ↑{ahead} ↓{behind}",
     "noUpstream": "No hay upstream configurado",
     "confirmationRequired": "Este archivo tiene cambios preparados y no preparados. ¿Confirmar commit de todo el archivo?",
+    "stagedChanged": "Los archivos preparados cambiaron desde que se escribió este mensaje. Cancelar para verlos, o pulsar Confirmar otra vez para confirmar lo que está preparado ahora.",
     "discardConfirm": "¿Descartar cambios en {count} archivo(s)? Esto no se puede deshacer.",
     "truncated": "{count} cambios más no mostrados",
     "commitMessageLabel": "Mensaje de commit",
@@ -397,7 +399,7 @@
     "refreshDirectoryAria": "Actualizar la lista del directorio actual",
     "showHiddenFiles": "Mostrar archivos ocultos",
     "hideHiddenFiles": "Ocultar los archivos ocultos",
-    "showHiddenFilesAria": "Mostrar u ocultar archivos punto y directorios ignorados",
+    "showHiddenFilesAria": "Mostrar u ocultar archivos punto",
     "openInFileManager": "Abrir en el explorador de archivos",
     "close": "Cerrar explorador de archivos",
     "preview": {
@@ -431,6 +433,7 @@
       "loadError": "Error al cargar el archivo",
       "saveError": "Error al guardar el archivo",
       "readOnly": "Solo lectura",
+      "notUtf8": "Este archivo no es UTF-8. Se muestra solo lectura para que guardarlo no lo dañe.",
       "markitdown": {
         "pythonMissing": "Instala Python 3.10 o superior para previsualizar este archivo.",
         "pythonTooOld": "Python {version} es demasiado antiguo. Instala Python 3.10 o superior.",
@@ -441,9 +444,7 @@
         "remoteImageHidden": "Imagen remota oculta"
       },
       "conflictMessage": "{name} fue modificado en disco. ¿Recargar o sobreescribir la versión del disco?",
-      "htmlLive": "Vista previa HTML en vivo",
-      "unchangedOne": "… {count} línea sin cambios …",
-      "unchangedOther": "… {count} líneas sin cambios …"
+      "htmlLive": "Vista previa HTML en vivo"
     },
     "unsaved": {
       "title": "Cambios sin guardar",
@@ -462,6 +463,19 @@
     "revealInExplorer": "Mostrar en el Explorador",
     "copyPath": "Copiar ruta",
     "copyRelativePath": "Copiar ruta relativa",
+    "newFile": "Nuevo archivo",
+    "newFolder": "Nueva carpeta",
+    "rename": "Cambiar nombre",
+    "delete": "Eliminar",
+    "deleteTitle": "Mover a la papelera",
+    "deleteConfirm": "¿Mover {name} a la papelera? Se puede restaurar desde allí.",
+    "namePlaceholder": "Nombre",
+    "invalidName": "Un nombre no puede incluir \\ ni /.",
+    "alreadyExists": "Ya existe un archivo o una carpeta con ese nombre.",
+    "protectedPath": "No se pueden cambiar los archivos dentro de .git.",
+    "workspaceRoot": "La carpeta del proyecto no se puede cambiar.",
+    "outsideWorkspace": "Esa ruta está fuera del proyecto.",
+    "opFailed": "No se pudo cambiar el archivo.",
     "git": {
       "modified": "Modificado",
       "added": "Añadido (preparado)",
@@ -714,7 +728,8 @@
     "pinned": "FIJADO",
     "newChat": "Nueva sesión en {path}",
     "statusStreaming": "Transmitiendo",
-    "statusUnread": "No leído"
+    "statusUnread": "No leído",
+    "needsInput": "Esperándote"
   },
   "updater": {
     "update": "Actualizar",
@@ -782,7 +797,7 @@
       "npm": {
         "title": "Necesario para paquetes",
         "label": "npm (Node.js)",
-        "help": "Pi instala paquetes con npm. Sin él, los paquetes recomendados y Surf no se pueden instalar.",
+        "help": "Pi instala paquetes con npm. Sin npm, los paquetes recomendados no se pueden instalar.",
         "install": "Instalar Node.js",
         "download": "Descargar en nodejs.org"
       },
@@ -790,7 +805,7 @@
         "title": "Navegador para Pi",
         "agentBrowser": {
           "label": "Navegador de desarrollo (agent-browser)",
-          "help": "Su propio Chrome sin sesión. Recomendado para revisar páginas y aplicaciones que construyes."
+          "help": "Su propio Chrome, sin sesiones, para revisar las páginas y aplicaciones que construyes."
         },
         "chrome": {
           "label": "Chrome para agent-browser",
@@ -799,26 +814,6 @@
           "downloadHelp": "Una descarga única de Chrome for Testing, unos 206 MB.",
           "linuxDeps": "Si aún no arranca, instala las bibliotecas que necesita:",
           "noSandbox": "Se ejecuta con --no-sandbox: este sistema solo deja usar el sandbox de Chrome a un Chrome instalado con el gestor de paquetes."
-        },
-        "both": "Con ambos activos, Pi usa agent-browser para páginas locales y Surf para la web.",
-        "surf": {
-          "label": "Tu navegador (Surf)",
-          "help": "Controla tu propio Chrome, Edge o Brave, con tus sesiones. Recomendado para buscar en la web y sitios en los que has iniciado sesión. Sus herramientas están en cada prompt mientras está activo.",
-          "setup": "Configurar Surf",
-          "step1": "Instala el paquete de Surf.",
-          "install": "Instalar Surf",
-          "step2": "Abre la página de extensiones, activa el modo de desarrollador, elige Cargar descomprimida y selecciona esta carpeta:",
-          "openExtensions": "Abrir la página de extensiones en {browser}",
-          "step3": "Pega el ID que aparece en la tarjeta de la extensión Surf:",
-          "extensionId": "ID de la extensión",
-          "connect": "Conectar",
-          "connectAgain": "Conectar de nuevo",
-          "invalidId": "Un ID de extensión son 32 letras de la a a la p.",
-          "step4": "Reinicia el navegador y prueba la conexión.",
-          "test": "Probar",
-          "snap": "El Chromium de Snap no puede hablar con Surf. Usa el Chrome o Chromium en deb.",
-          "noBrowser": "No se encontró Chrome, Edge ni Brave.",
-          "needsNpm": "Instala Node.js primero. El paquete de Surf llega por npm."
         }
       }
     },
@@ -1365,8 +1360,7 @@
     "inlineEditWorking": "Editando…",
     "inlineEditNoChange": "Pi dejó la selección como estaba.",
     "inlineEditStale": "La selección cambió mientras Pi trabajaba. Vuelve a seleccionarla e inténtalo de nuevo.",
-    "selectionAsk": "Preguntar a Pi",
-    "noChanges": "Sin cambios"
+    "selectionAsk": "Preguntar a Pi"
   },
   "dock": {
     "tabs": "Paneles",
@@ -1376,12 +1370,6 @@
     "cockpit": "Cabina",
     "status": "Métricas de sesión y servidor",
     "noProblems": "Sin problemas. Tras una ejecución que edita archivos, la comprobación del proyecto muestra aquí lo que encontró.",
-    "lensError": "Falló la comprobación del lenguaje",
-    "languageServers": {
-      "none": "Servidores de lenguaje: ninguno en ejecución",
-      "active": "Servidores de lenguaje: {names}",
-      "failed": "falló: {reason}"
-    },
     "problemSeverity": {
       "error": "Error",
       "warning": "Advertencia",
@@ -1400,7 +1388,13 @@
   },
   "search": {
     "placeholder": "Buscar archivos",
-    "noHits": "Sin coincidencias"
+    "noHits": "Sin coincidencias",
+    "matchCase": "Coincidir mayúsculas",
+    "wholeWord": "Palabra completa",
+    "useRegex": "Expresión regular",
+    "namesOnly": "Solo nombres de archivo",
+    "regexNeedsRipgrep": "Las expresiones regulares necesitan ripgrep (rg) en PATH",
+    "invalidRegex": "Esa expresión regular no es válida"
   },
   "contextInspector": {
     "title": "Contexto",
@@ -1449,18 +1443,57 @@
       "workers": {
         "why": "Hijos explorador, trabajador y revisor; síguelos, ábrelos y detenlos sobre el cuadro de mensaje"
       },
-      "context": {
-        "why": "Recorre el prompt real que ve el modelo"
-      },
-      "fff": {
-        "why": "Búsqueda difusa del lado del agente"
-      },
-      "worktrees": {
-        "why": "Una sesión por worktree de git, con crear, entrar, fusionar y quitar"
-      },
       "web": {
-        "why": "Deja que Pi abra las páginas que indicaste"
+        "why": "Busca y descarga páginas. Sin navegador."
+      },
+      "surf": {
+        "why": "Permite a Pi usar tu propio Chrome, Edge o Brave, con tus sesiones, en los sitios donde has iniciado sesión. Necesita una configuración breve en el navegador. Sus herramientas están en cada prompt mientras está activado."
       }
+    },
+    "details": "Detalles",
+    "setup": {
+      "needed": "Falta la configuración",
+      "connected": "Conectado, id {id}",
+      "setUp": "Configurar",
+      "setUpAgain": "Configurar de nuevo",
+      "test": "Probar"
+    },
+    "commands": {
+      "title": "Comandos",
+      "noChat": "Abre un chat para insertar este comando."
+    },
+    "docs": {
+      "title": "Documentación"
+    },
+    "config": {
+      "title": "Configuración",
+      "edit": "Editar",
+      "missing": "Este archivo aún no existe. Al guardar se crea.",
+      "settings": "Este paquete guarda sus ajustes en el archivo de ajustes de Pi.",
+      "openSettings": "Abrir Configuración avanzada",
+      "docs": "Documentación",
+      "dialogTitle": "{name}"
+    },
+    "surf": {
+      "title": "Configurar Surf",
+      "nodeMissing": "El host nativo de Surf necesita Node.js.",
+      "openDependencies": "Abrir Dependencias",
+      "stepLoad": "Abre la página de extensiones, activa el modo de desarrollador, elige Cargar descomprimida y selecciona esta carpeta.",
+      "openExtensions": "Abrir la página de extensiones en {browser}",
+      "stepConnect": "Pega el ID que aparece en la tarjeta de la extensión Surf.",
+      "extensionId": "ID de la extensión",
+      "connect": "Conectar",
+      "connected": "Conectado",
+      "invalidId": "Un ID de extensión son 32 letras de la a a la p.",
+      "stepTest": "Reinicia el navegador y luego prueba la conexión.",
+      "test": "Probar",
+      "testing": "Probando…",
+      "working": "Conectado. Surf llega al navegador.",
+      "failed": "Surf no se conectó.",
+      "browserClosed": "Surf no pudo llegar al navegador. Ábrelo con la extensión Surf activada y vuelve a probar.",
+      "timedOut": "Surf no respondió en 8 segundos.",
+      "snap": "Chromium de Snap no puede hablar con Surf. Usa el Chrome o Chromium del deb.",
+      "noBrowser": "No se encontró Chrome, Edge ni Brave."
     }
   },
   "recommended": {
@@ -1481,8 +1514,8 @@
     "newSessionHint": "Empieza otra sesión en este proyecto.",
     "openFolder": "Abrir carpeta",
     "openFolderHint": "Elige una carpeta de este equipo y ábrela como proyecto. El diálogo de carpeta pertenece a la ventana de SPOPI.",
-    "worktree": "Nueva tarea en worktree",
-    "worktreeHint": "Escribe /worktree create. Un worktree es otra copia de este repositorio, para que Pi trabaje en otra rama sin cambiar los archivos que ya tienes abiertos.",
+    "worktree": "Nuevo worktree",
+    "worktreeHint": "Pide el nombre de una rama y abre un chat en el nuevo worktree.",
     "models": "Modelos locales",
     "touched": "Archivos de este turno"
   },
@@ -1518,8 +1551,17 @@
     "turnGone": "Los cambios de este turno ya no se guardan. pi-workspace-history solo conserva las sesiones más recientes de cada proyecto.",
     "noGit": "No es un repositorio git",
     "loadFailed": "No se pudieron cargar los cambios.",
+    "working": "Pi sigue trabajando. Este es el último turno terminado.",
+    "gitGroupGone": "Este archivo ya no tiene cambios en este grupo.",
+    "gitGroup": {
+      "staged": "Preparado",
+      "changes": "Cambios",
+      "untracked": "Sin seguimiento",
+      "head": "Cambios sin confirmar"
+    },
     "label": {
       "turn": "Turno {n}",
+      "turnWhole": "Turno {n} (toda la ejecución)",
       "latest": "Último turno",
       "session": "Esta sesión",
       "git": "Árbol de trabajo"
@@ -1583,22 +1625,27 @@
       "writing": "Escribiendo {target}",
       "editing": "Editando {target}",
       "running": "Ejecutando {target}",
+      "searching": "Buscando {target}",
+      "finding": "Localizando {target}",
+      "listing": "Listando {target}",
       "tool": "Usando {target}",
       "thinking": "Pensando",
       "answering": "Escribiendo la respuesta",
-      "working": "Trabajando"
+      "working": "Trabajando",
+      "checking": "Comprobando…",
+      "elapsedSeconds": "{seconds} s",
+      "elapsedMinutes": "{minutes} min {seconds} s",
+      "retrying": "Reintentando ({attempt}/{max})",
+      "retryIn": "Reintentando ({attempt}/{max}) en {seconds} s"
     },
     "steerPlaceholder": "Dirigir el turno en curso...",
+    "queuePlaceholder": "Encola un mensaje. Alt+Intro dirige ahora",
+    "earlierMessages": "Mensajes anteriores",
+    "turnAction": {
+      "restore": "Deshacer último turno",
+      "fork": "Bifurcar desde aquí"
+    },
     "turn": {
-      "worked": "Trabajó durante {duration}",
-      "readFile": "leyó {count} archivo",
-      "readFiles": "leyó {count} archivos",
-      "ranCommand": "ejecutó {count} comando",
-      "ranCommands": "ejecutó {count} comandos",
-      "editedFile": "editó {count} archivo",
-      "editedFiles": "editó {count} archivos",
-      "thought": "Pensó durante {duration}",
-      "tokens": "{in} entrada / {out} salida",
       "changed": {
         "one": "Cambió {count} archivo +{add} −{del} · Revisar",
         "other": "Cambió {count} archivos +{add} −{del} · Revisar"
@@ -1618,12 +1665,6 @@
     },
     "customUiTab": "Extensión",
     "notice": {
-      "compacting": "Compactando el contexto…",
-      "compacted": "Contexto compactado",
-      "compactionFailed": "La compactación falló",
-      "compactionFailedWith": "La compactación falló: {error}",
-      "summaryRetryIn": "Reintento {attempt} del resumen en {seconds} s",
-      "summaryRetrying": "Reintentando el resumen ({source})",
       "extensionFailed": "La extensión falló"
     },
     "piHung": {
@@ -1631,7 +1672,12 @@
       "restart": "Reiniciar Pi",
       "wait": "Seguir esperando",
       "restarting": "Reiniciando Pi…"
-    }
+    },
+    "piExit": {
+      "message": "Pi se detuvo.",
+      "restart": "Reiniciar"
+    },
+    "retryReply": "Reintentar en una bifurcación"
   },
   "pair": {
     "allow": "Permitir",
@@ -1664,6 +1710,15 @@
     "downloadAndInstallUpdateTitle": "Descargar e instalar actualización",
     "filesTitle": "Archivos",
     "closeTitle": "Cerrar",
+    "closeBusyTerminal": "Hay un comando en ejecución en un terminal. Cerrar esta ventana lo detiene.",
+    "closeBusyTerminals": "Hay {count} comandos en ejecución en terminales. Cerrar esta ventana los detiene.",
+    "closeBusyTerminalLeave": "Hay un comando en ejecución en un terminal. Salir de este proyecto lo detiene.",
+    "closeBusyTerminalsLeave": "Hay {count} comandos en ejecución en terminales. Salir de este proyecto los detiene.",
+    "stopCommandTitle": "¿Detener el comando en ejecución?",
+    "stopCommandsTitle": "¿Detener los comandos en ejecución?",
+    "closeAnyway": "Cerrar de todos modos",
+    "closeTerminalAlso": "Hay un comando en ejecución en un terminal y se detendrá.",
+    "closeTerminalsAlso": "Hay {count} comandos en ejecución en terminales y se detendrán.",
     "toggleFileBrowserLabel": "Alternar explorador de archivos",
     "keyboardShortcutsLabel": "Atajos de teclado",
     "conversationNavigatorLabel": "Navegador de conversación",
@@ -1743,6 +1798,8 @@
     "queuedFollowUp": "Seguimiento",
     "removeQueued": "Quitar mensaje en cola",
     "sendNowTitle": "Detener la respuesta actual (su razonamiento sin terminar se descarta) y enviar esto ahora",
+    "steerNow": "Dirigir",
+    "steerNowTitle": "Enviar tras el paso actual, sin detener la respuesta",
     "queue": {
       "header": "{count} en cola",
       "steerTitle": "Se envía tras el paso actual",
@@ -1775,7 +1832,8 @@
     "center": {
       "dismissNotificationLabel": "Descartar notificación"
     },
-    "title": "Notificación"
+    "title": "Notificación",
+    "saveDeferred": "No se ha podido guardar un ajuste. Se guarda cuando vuelva la conexión."
   },
   "session": {
     "search": {

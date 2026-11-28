@@ -1,7 +1,8 @@
 // ABOUTME: Stop = clear_queue, abort, abort_bash, in that order; returns cleared text.
-// ABOUTME: Queue edits (cancel, reorder, interrupt) clear Pi's queue and re-send it in order.
+// ABOUTME: Queue edits clear Pi's queue and re-send it, attaching steering images clear_queue drops.
 
 import { drainHeldFollowUps } from "./follow-up-hold.js";
+import { pairSteerImages, replaceSteerImages, snapshotSteerImages } from "./steer-images.js";
 
 /**
  * @param {{
@@ -75,6 +76,7 @@ function withoutItem(messages, item) {
  * }} options
  */
 export async function cancelQueuedMessage({ runtime, target, item, randomId }) {
+  const snapshot = snapshotSteerImages();
   const cleared = await runtime.request({ type: "clear_queue" }, target);
   const lists = queueLists(
     /** @type {{ response?: { data?: { steering?: unknown[], followUp?: unknown[] } }, data?: { steering?: unknown[], followUp?: unknown[] } } | null} */ (
@@ -83,7 +85,56 @@ export async function cancelQueuedMessage({ runtime, target, item, randomId }) {
   );
   const steering = item?.kind === "steer" ? withoutItem(lists.steering, item) : lists.steering;
   const followUp = item?.kind === "follow_up" ? withoutItem(lists.followUp, item) : lists.followUp;
-  await requeue(runtime, target, steering, followUp, randomId);
+  await requeue(runtime, target, steering, followUp, randomId, snapshot);
+}
+
+/**
+ * @param {readonly unknown[]} messages
+ * @param {{ index?: number, message?: unknown } | null | undefined} item
+ */
+function indexOfItem(messages, item) {
+  if (!item) return -1;
+  const at = item.index;
+  if (typeof at === "number" && Number.isInteger(at) && messages[at] === item.message) return at;
+  return messages.indexOf(item.message);
+}
+
+/**
+ * @typedef {{ message: string, images?: unknown[] }} QueuedSend
+ */
+
+/**
+ * @param {{ request: (msg: unknown, target?: unknown, opts?: unknown) => Promise<unknown> }} runtime
+ * @param {unknown} target
+ * @param {readonly QueuedSend[]} steering
+ * @param {readonly unknown[]} followUp
+ * @param {() => string} randomId
+ */
+async function sendQueue(runtime, target, steering, followUp, randomId) {
+  for (const entry of steering) {
+    await runtime.request(
+      {
+        type: "steer",
+        message: entry.message,
+        ...(entry.images?.length ? { images: entry.images } : {}),
+      },
+      target,
+      { idempotencyKey: randomId(), requeue: true },
+    );
+  }
+  for (const message of followUp) {
+    await runtime.request({ type: "follow_up", message }, target, {
+      idempotencyKey: randomId(),
+      deliverToPi: true,
+      requeue: true,
+    });
+  }
+  replaceSteerImages(
+    steering.map((entry) => ({
+      text: entry.message,
+      ...(entry.images?.length ? { images: entry.images } : {}),
+    })),
+  );
 }
 
 /**
@@ -92,17 +143,17 @@ export async function cancelQueuedMessage({ runtime, target, item, randomId }) {
  * @param {unknown[]} steering
  * @param {unknown[]} followUp
  * @param {() => string} randomId
+ * @param {ReturnType<typeof snapshotSteerImages>} [snapshot]
  */
-async function requeue(runtime, target, steering, followUp, randomId) {
-  for (const message of steering) {
-    await runtime.request({ type: "steer", message }, target, { idempotencyKey: randomId() });
-  }
-  for (const message of followUp) {
-    await runtime.request({ type: "follow_up", message }, target, {
-      idempotencyKey: randomId(),
-      deliverToPi: true,
-    });
-  }
+async function requeue(
+  runtime,
+  target,
+  steering,
+  followUp,
+  randomId,
+  snapshot = snapshotSteerImages(),
+) {
+  await sendQueue(runtime, target, pairSteerImages(snapshot, steering), followUp, randomId);
 }
 
 /**
@@ -117,6 +168,7 @@ async function requeue(runtime, target, steering, followUp, randomId) {
  * }} options
  */
 export async function reorderQueue({ runtime, target, item, to, randomId }) {
+  const snapshot = snapshotSteerImages();
   const lists = queueLists(
     /** @type {Parameters<typeof queueLists>[0]} */ (
       await runtime.request({ type: "clear_queue" }, target)
@@ -131,7 +183,7 @@ export async function reorderQueue({ runtime, target, item, to, randomId }) {
     const [moved] = list.splice(from, 1);
     list.splice(to, 0, moved);
   }
-  await requeue(runtime, target, lists.steering, lists.followUp, randomId);
+  await requeue(runtime, target, lists.steering, lists.followUp, randomId, snapshot);
 }
 
 /**
@@ -140,7 +192,7 @@ export async function reorderQueue({ runtime, target, item, to, randomId }) {
  * @param {{
  *   runtime: { request: (msg: unknown, target?: unknown, opts?: unknown) => Promise<unknown> },
  *   target?: unknown,
- *   item: { kind?: string, index?: number, message?: unknown },
+ *   item: { kind?: string, index?: number, message?: unknown, images?: unknown[] },
  *   randomId: () => string,
  *   waitSettled: () => Promise<void>,
  *   onFailed?: (text: string) => void,
@@ -158,34 +210,46 @@ export async function interruptWithQueued({
 }) {
   const message = String(item.message ?? "").trim();
   if (!message) return;
+  const snapshot = snapshotSteerImages();
   const lists = queueLists(
     /** @type {Parameters<typeof queueLists>[0]} */ (
       await runtime.request({ type: "clear_queue" }, target)
     ),
   );
-  const steering = item.kind === "steer" ? withoutItem(lists.steering, item) : lists.steering;
+  const paired = pairSteerImages(snapshot, lists.steering);
+  const steerIndex = item.kind === "steer" ? indexOfItem(lists.steering, item) : -1;
+  const steering = steerIndex >= 0 ? paired.filter((_, index) => index !== steerIndex) : paired;
   const followUp = item.kind === "follow_up" ? withoutItem(lists.followUp, item) : lists.followUp;
+  const promptImages = steerIndex >= 0 ? paired[steerIndex]?.images : item.images;
   // Pi already delivered it between the render and the click: do not send it twice.
   if (
     !force &&
     steering.length + followUp.length === lists.steering.length + lists.followUp.length
   ) {
-    await requeue(runtime, target, steering, followUp, randomId);
+    await sendQueue(runtime, target, paired, lists.followUp, randomId);
     return;
   }
   await runtime.request({ type: "abort" }, target).catch(() => null);
   if (await isStreaming(runtime, target)) await waitSettled();
   try {
-    await runtime.request({ type: "prompt", message }, target, { idempotencyKey: randomId() });
+    await runtime.request(
+      {
+        type: "prompt",
+        message,
+        ...(Array.isArray(promptImages) && promptImages.length ? { images: promptImages } : {}),
+      },
+      target,
+      { idempotencyKey: randomId() },
+    );
   } catch (error) {
-    const unsent = await requeue(runtime, target, steering, followUp, randomId).then(
+    const unsent = await sendQueue(runtime, target, steering, followUp, randomId).then(
       () => [],
-      () => [...steering, ...followUp],
+      () => [...steering.map((entry) => entry.message), ...followUp],
     );
     onFailed?.([message, ...unsent].map(String).join("\n\n"));
     throw error;
   }
-  await requeue(runtime, target, steering, followUp, randomId);
+  await sendQueue(runtime, target, steering, followUp, randomId);
 }
 
 /**

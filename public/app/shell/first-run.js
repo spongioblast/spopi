@@ -4,6 +4,7 @@
 import { t } from "../i18n/i18n.js";
 import { getDialogRoot, openDialog } from "../ui/dialog.js";
 import { el } from "../ui/dom.js";
+import { canHere } from "./capabilities.js";
 
 export const FIRST_RUN_DISMISSED_KEY = "ui.firstRun.dismissed";
 const SETTINGS_CLOSED_EVENT = "spopi-settings-closed";
@@ -47,15 +48,15 @@ function section(titleKey, bodyKey, actionKey, action, onClick) {
  *   control?: { checkDependencies?: (options?: { quick?: boolean }) => Promise<unknown> } | null,
  *   openSettings?: (tab: string) => void,
  *   container?: HTMLElement | null,
- *   sleep?: (ms: number) => Promise<void>,
  *   force?: boolean,
  * }} FirstRunOptions
  */
 
 /**
  * Show the note unless it was already dismissed, or always with `force`.
- * The preference read retries for about ten seconds, because the host socket may
- * still be opening. After that, a failed read leaves it unshown for this launch.
+ * The preference read waits for the host socket inside the gateway. A failed
+ * read leaves the note unshown for this launch. A paired phone never gets it:
+ * the capabilities from the hello reply lack `devices` there.
  * @param {FirstRunOptions} [options]
  * @returns {Promise<boolean>}
  */
@@ -65,24 +66,17 @@ export async function maybeShowFirstRun(options = {}) {
     control,
     openSettings,
     container = getDialogRoot(),
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     force = false,
   } = options;
   if (!preferences || !container || noteOpen(container)) return false;
   if (!force) {
     let dismissed = false;
-    let read = false;
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        dismissed = Boolean(await preferences.get(FIRST_RUN_DISMISSED_KEY));
-        read = true;
-        break;
-      } catch {
-        if (attempt === 9) return false;
-        await sleep(1000);
-      }
+    try {
+      dismissed = Boolean(await preferences.get(FIRST_RUN_DISMISSED_KEY));
+    } catch {
+      return false;
     }
-    if (!read || dismissed || noteOpen(container)) return false;
+    if (dismissed || !canHere("devices") || noteOpen(container)) return false;
   }
 
   let saved = false;

@@ -224,6 +224,33 @@ describe("FileTabState", () => {
     });
   });
 
+  describe("load", () => {
+    test("restores a saved diff tab as preview", () => {
+      storage.setItem(
+        "ui.editor.tabs",
+        JSON.stringify({
+          byRoot: {
+            "/workspace/project": {
+              tabs: [
+                {
+                  id: "file:/workspace/project/a.js",
+                  kind: "file",
+                  filePath: "/workspace/project/a.js",
+                  fileName: "a.js",
+                  mode: "diff",
+                },
+              ],
+              activeTabId: "file:/workspace/project/a.js",
+            },
+          },
+        }),
+      );
+      const state = new FileTabState({ storage });
+      state.load("/workspace/project");
+      expect(state.getActiveTab()?.mode).toBe("preview");
+    });
+  });
+
   describe("hasTabsForRoot", () => {
     test("peeks persisted tabs for a workspace without switching state", () => {
       storage.setItem(

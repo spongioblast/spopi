@@ -56,6 +56,19 @@ test("a ranged pill shows exactly its token's characters", () => {
   expect(text).toBe("@src/todo.js:1-9");
 });
 
+test("clearing the value without an input event also clears the mirror", () => {
+  const { host, input, api } = mount({});
+  type(input, "see @wfix/w.xlsx neben der Walder");
+  const layer = host.querySelector(".composer-mention-layer");
+  expect(layer.hidden).toBe(false);
+  input.value = "";
+  expect(layer.hidden).toBe(true);
+  expect(layer.textContent).toBe("");
+  expect(input.classList.contains("has-mention-layer")).toBe(false);
+  api.destroy();
+  expect(Object.hasOwn(input, "value")).toBe(false);
+});
+
 test("mentionAtCaret matches a caret anywhere inside or at the token edges", () => {
   const mentions = parseAtMentions("look at @src/app.js please");
   expect(mentionAtCaret(mentions, 8)?.path).toBe("src/app.js");

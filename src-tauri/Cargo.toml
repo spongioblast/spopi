@@ -1,6 +1,6 @@
 [package]
 name = "spopi"
-version = "0.7.4"
+version = "0.7.5"
 description = "SPOPI - desktop IDE-lite for the Pi coding agent"
 authors = ["spongioblast"]
 edition = "2021"
@@ -27,7 +27,7 @@ tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
 notify-rust = "4.18"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["full"] }
 # rustls + the OS root store. native-tls is schannel on Windows, which fails
 # closed networks with CRYPT_E_REVOCATION_OFFLINE. tauri-plugin-updater's
@@ -44,7 +44,6 @@ semver = "1"
 tokio-tungstenite = "0.24"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
-hmac = "0.12"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
 axum = { version = "0.8", features = ["ws"] }
@@ -52,7 +51,15 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["fs", "set-header", "compression-gzip", "compression-br"] }
 base64 = "0.22"
 rand = "0.8"
+regex = "1"
 tempfile = "3"
+# Recycle Bin / Trash (5.4.0). Default features pull jiff's zoneinfo and are
+# unused for delete. Windows uses `windows` 0.62 with a few Shell features;
+# Linux uses the freedesktop trash spec. The zbus portal backend stays off.
+trash = { version = "5.4.0", default-features = false, features = [
+  "coinit_apartmentthreaded",
+  "freedesktop",
+] }
 portable-pty = "0.9"
 libc = "0.2"
 axum-server = { version = "0.7", features = ["tls-rustls"] }
@@ -90,6 +97,7 @@ gio = "0.18.4"
 webview2-com = "0.38"
 windows-core = "0.61"
 windows-sys = { version = "0.59", features = [
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_JobObjects",
   "Win32_System_Threading",
   "Win32_Foundation",

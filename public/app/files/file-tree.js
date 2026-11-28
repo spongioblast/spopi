@@ -1,11 +1,13 @@
 // ABOUTME: Lazy Files tree: expand one directory per host list_files call.
-// ABOUTME: Keyboard, context menu, persisted expanded set, best-effort git badges.
+// ABOUTME: Context menu and keys create, rename, and delete; drag moves onto a folder.
 
 import { createFileTypeIcon } from "../editor/file-type-icons.js";
 import { t } from "../i18n/i18n.js";
 import { runCommandForFile } from "../terminal/run-file.js";
+import { createEntry, deleteEntry, renameEntry } from "../transport/workspace-http.js";
 import { copyText } from "../ui/clipboard.js";
 import { registerContextMenuHost, showContextMenu } from "../ui/context-menu.js";
+import { confirmDialog } from "../ui/dialog.js";
 import {
   ancestorPaths,
   applyDir,
@@ -49,6 +51,22 @@ import { parentPath } from "./path-utils.js";
  *   workspaceInfo?: () => Promise<{ path?: string, info?: { path?: string } } | null | undefined>,
  *   loadGitStatus?: () => Promise<GitStatusFile[]>,
  *   t?: TranslateFn,
+ *   fileOps?: {
+ *     createEntry: (
+ *       workspaceId: string,
+ *       path: string,
+ *       kind: "file" | "directory",
+ *     ) => Promise<Response>,
+ *     renameEntry: (workspaceId: string, from: string, to: string) => Promise<Response>,
+ *     deleteEntry: (workspaceId: string, path: string) => Promise<Response>,
+ *   },
+ *   confirm?: (options: {
+ *     title?: string,
+ *     message?: string,
+ *     confirmLabel?: string,
+ *     danger?: boolean,
+ *   }) => Promise<boolean>,
+ *   onError?: (error: unknown) => void,
  * }} FileTreeOptions
  */
 
@@ -69,8 +87,16 @@ export class FileTree {
   #workspaceInfo;
   #loadGitStatus;
   #translate;
+  #fileOps;
+  #confirm;
+  #onError;
   #state;
   #workspaceRoot = "";
+  /** @type {string} */
+  #dragPath = "";
+  /** @type {{ input: HTMLInputElement } | null} */
+  #editor = null;
+  #editSettled = false;
   loaded = false;
   showHidden = false;
 
@@ -96,6 +122,9 @@ export class FileTree {
       workspaceInfo,
       loadGitStatus,
       t: translate = t,
+      fileOps,
+      confirm = confirmDialog,
+      onError,
     } = /** @type {FileTreeOptions} */ ({}),
   ) {
     this.#container = container;
@@ -113,6 +142,13 @@ export class FileTree {
     this.#workspaceInfo = workspaceInfo;
     this.#loadGitStatus = loadGitStatus;
     this.#translate = translate;
+    this.#fileOps = fileOps || {
+      createEntry: (id, path, kind) => createEntry(path, kind, { workspaceId: id }),
+      renameEntry: (id, from, to) => renameEntry(from, to, { workspaceId: id }),
+      deleteEntry: (id, path) => deleteEntry(path, { workspaceId: id }),
+    };
+    this.#confirm = confirm;
+    this.#onError = onError;
     this.#state = createFileTreeState({ workspaceId: workspaceId || "" });
     this.#container.classList.add("file-tree");
     this.#container.setAttribute("role", "tree");
@@ -122,6 +158,8 @@ export class FileTree {
     this.#container.addEventListener("contextmenu", (event) => this.#onContext(event));
     registerContextMenuHost(this.#container);
     this.#container.addEventListener("keydown", (event) => this.#onKey(event));
+    this.#container.addEventListener("dragover", (event) => this.#onDragOver(event, ""));
+    this.#container.addEventListener("drop", (event) => this.#onDrop(event, ""));
   }
 
   get workspaceId() {
@@ -366,6 +404,21 @@ export class FileTree {
       });
       el.append(mention);
     }
+    el.draggable = true;
+    el.addEventListener("dragstart", (event) => {
+      if (event.target instanceof HTMLInputElement) {
+        event.preventDefault();
+        return;
+      }
+      this.#dragPath = row.path;
+    });
+    el.addEventListener("dragend", () => {
+      this.#dragPath = "";
+      this.#clearDropTarget();
+    });
+    const dropParent = row.kind === "directory" ? row.path : (parentPath(row.path) ?? "");
+    el.addEventListener("dragover", (event) => this.#onDragOver(event, dropParent));
+    el.addEventListener("drop", (event) => this.#onDrop(event, dropParent));
     return el;
   }
 
@@ -404,8 +457,10 @@ export class FileTree {
 
   /** @param {MouseEvent} event */
   #onClick(event) {
+    const target = event.target;
+    if (target instanceof HTMLInputElement) return;
     const row = this.#rowFromEvent(event);
-    if (!row) return;
+    if (!row || row.dataset.editing === "true") return;
     const path = row.dataset.path;
     if (!path) return;
     const kind = row.dataset.kind;
@@ -443,7 +498,7 @@ export class FileTree {
     showContextMenu({ event, items: this.#rowItems(path, row.dataset.kind) });
   }
 
-  #blankItems() {
+  #utilityItems() {
     return [
       { label: this.#translate("files.refresh") || "Refresh", action: () => void this.refresh() },
       {
@@ -451,6 +506,26 @@ export class FileTree {
         action: () => this.collapseAll(),
       },
     ];
+  }
+
+  /**
+   * @param {string} parent
+   */
+  #createItems(parent) {
+    return [
+      {
+        label: this.#translate("files.newFile"),
+        action: () => void this.#beginCreate(parent, "file"),
+      },
+      {
+        label: this.#translate("files.newFolder"),
+        action: () => void this.#beginCreate(parent, "directory"),
+      },
+    ];
+  }
+
+  #blankItems() {
+    return [...this.#createItems(""), { separator: true }, ...this.#utilityItems()];
   }
 
   /**
@@ -497,12 +572,31 @@ export class FileTree {
         action: () => this.#onMention?.(entry),
       },
       { separator: true },
-      ...this.#blankItems(),
+      ...this.#createItems(kind === "directory" ? path : (parentPath(path) ?? "")),
+      {
+        label: this.#translate("files.rename"),
+        action: () => this.#beginRename(path),
+      },
+      {
+        label: this.#translate("files.delete"),
+        action: () => void this.#confirmDelete(path),
+      },
+      { separator: true },
+      ...this.#utilityItems(),
     ];
   }
 
   /** @param {KeyboardEvent} event */
   #onKey(event) {
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.key === "F2" || event.key === "Delete") {
+      const path = this.#state.selectedPath;
+      if (!path) return;
+      event.preventDefault();
+      if (event.key === "F2") this.#beginRename(path);
+      else void this.#confirmDelete(path);
+      return;
+    }
     const rows = visibleRows(this.#state);
     if (!rows.length) return;
     const index = Math.max(
@@ -547,4 +641,353 @@ export class FileTree {
       }
     }
   }
+
+  /**
+   * @param {DragEvent} event
+   * @param {string} parent
+   */
+  #onDragOver(event, parent) {
+    if (!this.#dragPath) return;
+    const row = this.#rowFromEvent(event);
+    if (parent === "" && row) return;
+    if (!canMove(this.#dragPath, parent)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#clearDropTarget();
+    row?.classList.add("is-drop-target");
+  }
+
+  /**
+   * @param {DragEvent} event
+   * @param {string} parent
+   */
+  #onDrop(event, parent) {
+    if (!this.#dragPath) return;
+    const row = this.#rowFromEvent(event);
+    if (parent === "" && row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#clearDropTarget();
+    const from = this.#dragPath;
+    this.#dragPath = "";
+    if (!canMove(from, parent)) return;
+    const name = from.split("/").filter(Boolean).pop();
+    if (!name) return;
+    void this.#runOp(() => this.#commitRename(from, parent ? `${parent}/${name}` : name));
+  }
+
+  #clearDropTarget() {
+    for (const node of this.#container.querySelectorAll(".is-drop-target")) {
+      node.classList.remove("is-drop-target");
+    }
+  }
+
+  /**
+   * @param {string} parent
+   * @param {"file" | "directory"} kind
+   */
+  async #beginCreate(parent, kind) {
+    this.#cancelEdit();
+    if (parent && !this.#state.expanded.has(parent)) {
+      this.#state.expanded.add(parent);
+      if (!this.#state.childrenByPath.has(parent)) {
+        try {
+          await this.#listInto(parent, this.#state.generation);
+        } catch {
+          this.#state.expanded.delete(parent);
+        }
+      }
+      await this.#persist();
+      this.#render();
+    }
+    const parentRow = parent ? this.#rowByPath(parent) : null;
+    const depth = parentRow ? Number(parentRow.dataset.depth || 0) + 1 : 0;
+    this.#container.querySelector(".file-tree-empty")?.remove();
+    const row = this.#editorRow(depth);
+    const input = this.#nameInput("");
+    row.append(input);
+    if (parentRow) parentRow.after(row);
+    else this.#container.prepend(row);
+    this.#editor = { input };
+    this.#editSettled = false;
+    this.#bindEditor(input, () => this.#finishCreate(parent, kind, input));
+  }
+
+  /** @param {string} path */
+  #beginRename(path) {
+    this.#cancelEdit();
+    const row = this.#rowByPath(path);
+    const nameEl = row?.querySelector(".file-name");
+    if (!row || !(nameEl instanceof HTMLElement)) return;
+    row.dataset.editing = "true";
+    const name = path.split("/").filter(Boolean).pop() || path;
+    const input = this.#nameInput(name);
+    nameEl.replaceWith(input);
+    this.#editor = { input };
+    this.#editSettled = false;
+    this.#bindEditor(input, () => this.#finishRename(path, input));
+  }
+
+  /**
+   * @param {HTMLInputElement} input
+   * @param {() => void} commit
+   */
+  #bindEditor(input, commit) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.#editSettled) return;
+      this.#editSettled = true;
+      if (event.key === "Enter") commit();
+      else this.#cancelEdit();
+    });
+    input.addEventListener("blur", () => {
+      if (this.#editSettled) return;
+      this.#editSettled = true;
+      this.#cancelEdit();
+    });
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.focus();
+    input.select();
+  }
+
+  /**
+   * @param {string} parent
+   * @param {"file" | "directory"} kind
+   * @param {HTMLInputElement} input
+   */
+  #finishCreate(parent, kind, input) {
+    const name = input.value.trim();
+    if (!plainName(name)) {
+      this.#cancelEdit();
+      if (name) this.#showOpError(new Error("invalid_name"));
+      return;
+    }
+    void this.#runOp(async () => {
+      const path = parent ? `${parent}/${name}` : name;
+      await assertOk(await this.#fileOps.createEntry(this.#state.workspaceId, path, kind));
+      if (parent) this.#state.expanded.add(parent);
+      this.#state.selectedPath = path;
+      await this.#persist();
+      await this.refresh();
+    });
+  }
+
+  /**
+   * @param {string} path
+   * @param {HTMLInputElement} input
+   */
+  #finishRename(path, input) {
+    const name = input.value.trim();
+    if (!plainName(name)) {
+      this.#cancelEdit();
+      if (name) this.#showOpError(new Error("invalid_name"));
+      return;
+    }
+    const parent = parentPath(path) ?? "";
+    const to = parent ? `${parent}/${name}` : name;
+    if (to === path) {
+      this.#cancelEdit();
+      return;
+    }
+    void this.#runOp(() => this.#commitRename(path, to));
+  }
+
+  /**
+   * @param {string} from
+   * @param {string} to
+   */
+  async #commitRename(from, to) {
+    await assertOk(await this.#fileOps.renameEntry(this.#state.workspaceId, from, to));
+    remapExpanded(this.#state, from, to);
+    this.#state.selectedPath = to;
+    this.#dispatchPaths("spopi-file-renamed", { from, to });
+    await this.#persist();
+    await this.refresh();
+  }
+
+  /** @param {string} path */
+  async #confirmDelete(path) {
+    const name = path.split("/").filter(Boolean).pop() || path;
+    const ok = await this.#confirm({
+      title: this.#translate("files.deleteTitle"),
+      message: this.#translate("files.deleteConfirm", { name }),
+      confirmLabel: this.#translate("files.delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    await this.#runOp(async () => {
+      await assertOk(await this.#fileOps.deleteEntry(this.#state.workspaceId, path));
+      forgetExpanded(this.#state, path);
+      this.#dispatchPaths("spopi-file-deleted", { path });
+      await this.#persist();
+      await this.refresh();
+    });
+  }
+
+  /** @param {() => Promise<void>} op */
+  async #runOp(op) {
+    try {
+      await op();
+    } catch (error) {
+      this.#render();
+      this.#showOpError(error);
+      this.#onError?.(error);
+    }
+  }
+
+  #cancelEdit() {
+    if (!this.#editor) return;
+    this.#editor = null;
+    this.#editSettled = true;
+    this.#render();
+  }
+
+  /**
+   * @param {string} type
+   * @param {Record<string, string>} detail
+   */
+  #dispatchPaths(type, detail) {
+    this.#container.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
+  }
+
+  /** @param {unknown} error */
+  #showOpError(error) {
+    const code = error instanceof Error ? error.message : "";
+    const key = OP_ERROR_KEYS[code] || "files.opFailed";
+    const note = document.createElement("div");
+    note.className = "file-tree-op-error";
+    note.textContent = this.#translate(key);
+    this.#container.prepend(note);
+  }
+
+  /** @param {string} path @returns {HTMLElement | null} */
+  #rowByPath(path) {
+    const row = this.#container.querySelector(`[data-path="${cssEscape(path)}"]`);
+    return row instanceof HTMLElement ? row : null;
+  }
+
+  /** @param {number} depth */
+  #editorRow(depth) {
+    const row = document.createElement("div");
+    row.className = "file-tree-row";
+    row.dataset.editing = "true";
+    row.style.paddingLeft = `${6 + depth * 12}px`;
+    return row;
+  }
+
+  /** @param {string} value */
+  #nameInput(value) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "file-tree-name-input";
+    input.placeholder = this.#translate("files.namePlaceholder");
+    input.setAttribute("aria-label", this.#translate("files.namePlaceholder"));
+    input.value = value;
+    input.spellcheck = false;
+    return input;
+  }
+}
+
+/** @type {Record<string, string>} */
+const OP_ERROR_KEYS = {
+  already_exists: "files.alreadyExists",
+  protected_path: "files.protectedPath",
+  invalid_name: "files.invalidName",
+  workspace_root: "files.workspaceRoot",
+  path_outside_workspace: "files.outsideWorkspace",
+};
+
+/** @param {string} name */
+function plainName(name) {
+  return (
+    Boolean(name) &&
+    name !== "." &&
+    name !== ".." &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("\0")
+  );
+}
+
+/**
+ * @param {string} from
+ * @param {string} parent
+ */
+function canMove(from, parent) {
+  if (!from || parent === from || parent.startsWith(`${from}/`)) return false;
+  const name = from.split("/").filter(Boolean).pop();
+  if (!name) return false;
+  const next = parent ? `${parent}/${name}` : name;
+  return next !== from;
+}
+
+/**
+ * @param {string} path
+ * @param {string} from
+ * @param {string} to
+ */
+function remapPath(path, from, to) {
+  if (path === from) return to;
+  const prefix = `${from}/`;
+  if (path.startsWith(prefix)) return `${to}/${path.slice(prefix.length)}`;
+  return path;
+}
+
+/**
+ * @param {import("./file-tree-model.js").FileTreeState} state
+ * @param {string} from
+ * @param {string} to
+ */
+function remapExpanded(state, from, to) {
+  /** @type {Set<string>} */
+  const next = new Set();
+  for (const path of state.expanded) next.add(remapPath(path, from, to));
+  state.expanded = next;
+  if (state.selectedPath) state.selectedPath = remapPath(state.selectedPath, from, to);
+}
+
+/**
+ * @param {import("./file-tree-model.js").FileTreeState} state
+ * @param {string} path
+ */
+function forgetExpanded(state, path) {
+  const prefix = `${path}/`;
+  for (const item of [...state.expanded]) {
+    if (item === path || item.startsWith(prefix)) state.expanded.delete(item);
+  }
+  const selected = state.selectedPath;
+  if (selected && (selected === path || selected.startsWith(prefix))) {
+    state.selectedPath = parentPath(path) || null;
+  }
+}
+
+/** @param {Response} response */
+async function assertOk(response) {
+  if (response.ok) return;
+  let code = `HTTP ${response.status}`;
+  try {
+    const body = await response.json();
+    if (
+      body &&
+      typeof body === "object" &&
+      "error" in body &&
+      body.error &&
+      typeof body.error === "object" &&
+      "code" in body.error &&
+      typeof body.error.code === "string"
+    ) {
+      code = body.error.code;
+    }
+  } catch {
+    // The status is enough when the host sent no JSON.
+  }
+  throw new Error(code);
+}
+
+/** @param {string} value */
+function cssEscape(value) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/["\\]/g, "\\$&");
 }

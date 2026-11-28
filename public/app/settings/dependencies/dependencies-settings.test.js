@@ -26,7 +26,6 @@ function report(overrides = {}) {
     agentBrowser: { state: "ok", version: "0.38.1", enabled: true },
     npm: { state: "ok", version: "10.0.0" },
     browser: { state: "ok", path: "C:/Chrome/chrome.exe", source: "detected" },
-    surf: { state: "not_installed", installed: false, enabled: false, browsers: [] },
     ...overrides,
   };
 }
@@ -41,7 +40,8 @@ describe("dependencies page", () => {
       onReload,
     });
     expect(page.textContent).toContain("Working");
-    expect(page.textContent).toContain("Not installed");
+    expect(page.textContent).not.toContain("Surf");
+    expect(page.querySelector(".dependencies-surf")).toBeNull();
     page.querySelector("button")?.dispatchEvent(new MouseEvent("click"));
     expect(onReload).toHaveBeenCalled();
   });

@@ -44,9 +44,9 @@ import { createRequestIds } from "../transport/request-id.js";
 
 /**
  * TerminalClient owns the broker protocol surface for one owner/workspace:
- * request correlation, the workspace-generation compare token, and the
- * snapshot-before-journal replay state machine. It never touches the DOM and
- * never accepts owner/root/port hints — those are derived by the host.
+ * request correlation and the snapshot-before-journal replay state machine.
+ * It never touches the DOM and never accepts owner/root/port hints — those
+ * are derived by the host.
  */
 export class TerminalClient {
   /**
@@ -60,23 +60,9 @@ export class TerminalClient {
     this.createTab = createTab;
     /** @type {Map<string, ClientTabEntry>} */
     this.tabs = new Map();
-    /** @type {number | null} */
-    this.workspaceGeneration = null;
     this.nextId = createRequestIds("tm");
     /** @type {TerminalAwaiter[]} */
     this._awaiters = [];
-  }
-
-  /**
-   * Update the host-owned workspace generation compare token.
-   * @param {unknown} generation
-   * @returns {boolean}
-   */
-  setWorkspaceGeneration(generation) {
-    const value = Number(generation);
-    if (!Number.isSafeInteger(value) || value < 0) return false;
-    this.workspaceGeneration = value;
-    return true;
   }
 
   /** Drop every tab and destroy its adapter (e.g. before a full rebuild). */
@@ -93,12 +79,11 @@ export class TerminalClient {
    * @returns {string | null | undefined}
    */
   command(payload) {
-    if (this.workspaceGeneration === null || !canHere("terminal")) return null;
+    if (!canHere("terminal")) return null;
     const requestId = this.nextId();
     const envelope = {
       type: "terminal_command",
       requestId,
-      workspaceGeneration: this.workspaceGeneration,
       payload,
     };
     return this.send(envelope);

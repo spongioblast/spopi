@@ -97,10 +97,18 @@ export class RuntimeGateway {
 
   /**
    * @param {string} sessionId
+   * @param {{ messageCount?: number, lastEntryId?: string }} [hint]
    */
-  snapshot(sessionId) {
+  snapshot(sessionId, hint) {
     if (!sessionId) return Promise.reject(new Error("snapshot requires sessionId"));
-    return this.#send({ type: "runtime_snapshot_request", sessionId });
+    return this.#send({
+      type: "runtime_snapshot_request",
+      sessionId,
+      ...(hint && typeof hint.messageCount === "number" ? { messageCount: hint.messageCount } : {}),
+      ...(hint && typeof hint.lastEntryId === "string" && hint.lastEntryId
+        ? { lastEntryId: hint.lastEntryId }
+        : {}),
+    });
   }
 
   // Tell the host registry that `target`'s instance is now actually serving

@@ -1,11 +1,12 @@
-// ABOUTME: Reports whether the Surf package is installed, enabled, and connected.
-// ABOUTME: The connection probe is the read-only command the Surf README uses after setup.
+// ABOUTME: Reports whether Surf is installed and which extension id it registered.
+// ABOUTME: The live connection probe runs only when setup asks for a test.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::exec::run_capture;
+use crate::dependencies::browsers::InstalledBrowser;
+use crate::dependencies::exec::run_capture;
 
 const SURF_SOURCE: &str = "npm:surf-cli";
 /// Read-only tab list. surf-cli 2.21.0 tells you to restart the browser and run `surf tab.list`, which talks to the native host.
@@ -107,6 +108,91 @@ fn extension_id_in(manifest: &str) -> Option<String> {
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurfStatus {
+    pub installed: bool,
+    pub enabled: bool,
+    pub extension_id: Option<String>,
+    pub snap: bool,
+    pub test_ok: Option<bool>,
+    pub test_detail: Option<String>,
+}
+
+pub fn status_report(
+    package: SurfPackage,
+    browser_snaps: impl IntoIterator<Item = bool>,
+    extension_id: Option<String>,
+    test: Option<Result<(), String>>,
+) -> SurfStatus {
+    let snap = browser_snaps.into_iter().any(|flag| flag);
+    let (test_ok, test_detail) = match test {
+        Some(Ok(())) => (Some(true), None),
+        Some(Err(detail)) => (Some(false), Some(detail)),
+        None => (None, None),
+    };
+    SurfStatus {
+        installed: package.installed,
+        enabled: package.enabled,
+        extension_id,
+        snap,
+        test_ok,
+        test_detail,
+    }
+}
+
+/// The `surf_status` fields, without the host-response envelope.
+pub fn surf_status_body(
+    package: SurfPackage,
+    browsers: &[InstalledBrowser],
+    extension_id: Option<String>,
+    test: Option<Result<(), String>>,
+) -> Value {
+    let report = status_report(
+        package,
+        browsers.iter().map(|browser| browser.snap),
+        extension_id,
+        test,
+    );
+    let mut body = json!({
+        "installed": report.installed,
+        "enabled": report.enabled,
+        "extensionId": report.extension_id,
+        "browsers": browsers,
+        "snap": report.snap,
+    });
+    if let Some(ok) = report.test_ok {
+        body["test"] = json!({ "ok": ok, "detail": report.test_detail });
+        if let Some(reason) = (!ok)
+            .then(|| report.test_detail.as_deref().and_then(failure_reason))
+            .flatten()
+        {
+            body["test"]["reason"] = json!(reason);
+        }
+    }
+    body
+}
+
+/// Surf's CLI reaches the browser through a pipe its native host opens. No pipe
+/// means the browser is closed or the Surf extension is not running in it.
+fn failure_reason(detail: &str) -> Option<&'static str> {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("socket not found") || lower.contains("socket connect failed") {
+        Some("browser_closed")
+    } else if lower.contains("timed out") {
+        Some("timeout")
+    } else {
+        None
+    }
+}
+
+fn failure_line(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .clone()
+        .find(|line| line.starts_with("Error:"))
+        .or_else(|| lines.next_back())
+}
+
 pub async fn probe_connection(cli: &Path) -> Result<(), String> {
     let args = SURF_PROBE_ARGS
         .iter()
@@ -127,10 +213,7 @@ pub async fn probe_connection(cli: &Path) -> Result<(), String> {
     } else {
         captured.stderr.trim()
     };
-    Err(text
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
+    Err(failure_line(text)
         .unwrap_or("Surf did not connect")
         .to_string())
 }
@@ -170,6 +253,7 @@ fn is_enabled(entry: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dependencies::browsers::InstalledBrowser;
     use serde_json::json;
     use std::fs;
 
@@ -237,5 +321,80 @@ mod tests {
         );
         assert_eq!(extension_id_in(r#"{"allowed_origins":[]}"#), None);
         assert_eq!(extension_id_in("not json"), None);
+    }
+
+    #[test]
+    fn a_failed_probe_names_the_error_line_not_the_doctor_hint() {
+        let stderr = "Error: Socket connect failed: Socket not found.\nAttempted socket: //./pipe/surf\nRun `surf doctor --browser all` for detailed native host diagnostics.\n";
+        assert_eq!(
+            failure_line(stderr),
+            Some("Error: Socket connect failed: Socket not found.")
+        );
+        assert_eq!(failure_line("only line\n"), Some("only line"));
+        assert_eq!(failure_line("  \n"), None);
+        assert_eq!(failure_reason("surf.cmd timed out"), Some("timeout"));
+    }
+
+    #[test]
+    fn surf_status_reports_browsers_snap_and_skips_the_live_test() {
+        let browsers = vec![InstalledBrowser {
+            id: "chrome".into(),
+            name: "Google Chrome".into(),
+            path: "chrome".into(),
+            snap: true,
+        }];
+        let idle = surf_status_body(
+            SurfPackage {
+                installed: true,
+                enabled: true,
+            },
+            &browsers,
+            None,
+            None,
+        );
+        assert_eq!(idle["installed"], true);
+        assert_eq!(idle["snap"], true);
+        assert_eq!(idle["extensionId"], Value::Null);
+        assert!(idle.get("test").is_none());
+        assert_eq!(idle["browsers"][0]["id"], "chrome");
+
+        let tested = surf_status_body(
+            SurfPackage {
+                installed: true,
+                enabled: false,
+            },
+            &browsers,
+            Some("eephfmagafmglkahpommaflgnepcaijl".into()),
+            Some(Err("browser closed".into())),
+        );
+        assert_eq!(tested["enabled"], false);
+        assert_eq!(tested["extensionId"], "eephfmagafmglkahpommaflgnepcaijl");
+        assert_eq!(tested["test"]["ok"], false);
+        assert_eq!(tested["test"]["detail"], "browser closed");
+        assert!(tested["test"].get("reason").is_none());
+
+        let closed = surf_status_body(
+            SurfPackage {
+                installed: true,
+                enabled: true,
+            },
+            &browsers,
+            None,
+            Some(Err("Error: Socket connect failed: Socket not found.".into())),
+        );
+        assert_eq!(closed["test"]["reason"], "browser_closed");
+
+        let working = status_report(
+            SurfPackage {
+                installed: true,
+                enabled: true,
+            },
+            [false],
+            None,
+            Some(Ok(())),
+        );
+        assert!(!working.snap);
+        assert_eq!(working.test_ok, Some(true));
+        assert!(working.test_detail.is_none());
     }
 }

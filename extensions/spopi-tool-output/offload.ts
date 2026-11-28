@@ -16,7 +16,13 @@ import {
   pickFromLines,
   pickFromWindows,
 } from "./digest";
-import { piFullOutputPath, pruneOldOutputs, readWindows, saveOutput } from "./save-output";
+import {
+  piFullOutputError,
+  piFullOutputPath,
+  pruneOldOutputs,
+  readWindows,
+  saveOutput,
+} from "./save-output";
 
 /** Key added to the tool result's `details`, so a UI can link the saved file. */
 export const DETAILS_KEY = "spopiToolOutput";
@@ -121,7 +127,14 @@ export function registerToolOutputOffload(
 
     digests.set(
       event.toolCallId,
-      buildDigest({ relativePath: saved.relativePath, totalBytes: saved.bytes, totalLines, lines }),
+      buildDigest({
+        relativePath: saved.relativePath,
+        totalBytes: saved.bytes,
+        totalLines,
+        lines,
+        // A missing temp file means the saved copy is only the truncated text Pi already returned.
+        unsavedFullOutput: source ? null : piFullOutputError(event.details),
+      }),
     );
     if (!isPlainDetails(event.details)) return;
     const info: SavedToolOutput = {

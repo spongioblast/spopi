@@ -1,9 +1,8 @@
-// ABOUTME: The loopback HTTP route table, with handlers grouped by files, git, search, and phone.
-// ABOUTME: Non-public paths need a trusted loopback request; the check itself is in auth.rs.
+// ABOUTME: The loopback HTTP route table, with handlers grouped by files, search, and phone.
+// ABOUTME: Non-public paths need a trusted loopback request from the host's own page.
 
 pub(super) mod engine;
 pub(super) mod files;
-pub(super) mod git;
 pub(crate) mod phone;
 pub(crate) mod phone_runtime;
 pub(super) mod routes;
@@ -12,10 +11,12 @@ pub(super) mod search;
 pub(super) mod terminal_run;
 pub(crate) mod ui;
 
-use super::auth::{is_public_http_request, trusted_loopback_request};
+use super::auth::{
+    is_public_http_request, origin_allowed, reject_origin, trusted_loopback_request,
+};
 use super::{ui_assets, ws, HostState};
 use axum::body::Body;
-use axum::extract::{ConnectInfo, DefaultBodyLimit};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::StatusCode;
 use axum::middleware;
@@ -42,10 +43,10 @@ pub(super) fn router(state: Arc<HostState>, static_dir: PathBuf) -> Router {
         )
         .route("/api/files/raw", get(files::raw_file_content))
         .route("/api/files/stat", get(files::file_stat))
-        .route("/api/git/diff", get(git::git_file_diff))
-        .route("/api/git/stat", get(git::git_stat_handler))
+        .route("/api/files/create", post(files::create_entry))
+        .route("/api/files/rename", post(files::rename_entry))
+        .route("/api/files/delete", post(files::delete_entry))
         .route("/api/file-mentions", get(files::file_mentions))
-        .route("/api/workspace-info", get(files::workspace_info_handler))
         .route("/api/search", get(search::search_handler))
         .route("/api/ui/overrides", get(ui::list))
         .route("/api/ui/locale", get(ui::locale))
@@ -73,31 +74,37 @@ pub(super) fn router(state: Arc<HostState>, static_dir: PathBuf) -> Router {
         .merge(ui_files)
         .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
-            state.clone(),
+            Arc::clone(&state),
             ui::serve_overlay,
         ))
-        .with_state(state);
-    app.layer(middleware::from_fn(
-        |request: axum::extract::Request, next: middleware::Next| async move {
-            let path = request.uri().path();
-            if is_public_http_request(request.method(), path) {
-                return next.run(request).await;
-            }
-            let loopback = request
-                .extensions()
-                .get::<ConnectInfo<std::net::SocketAddr>>()
-                .copied()
-                .map(|peer| trusted_loopback_request(peer, request.headers(), request.uri()))
-                .unwrap_or(false);
-            if loopback {
-                next.run(request).await
-            } else {
-                Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"error":{"code":"unauthorized"}}"#))
-                    .expect("authorization response is valid")
-            }
-        },
-    ))
+        .with_state(Arc::clone(&state));
+    app.layer(middleware::from_fn_with_state(state, authorize_loopback))
+}
+
+async fn authorize_loopback(
+    State(state): State<Arc<HostState>>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let path = request.uri().path();
+    if is_public_http_request(request.method(), path) {
+        return next.run(request).await;
+    }
+    let loopback = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .copied()
+        .map(|peer| trusted_loopback_request(peer, request.headers(), request.uri()))
+        .unwrap_or(false);
+    if !loopback {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"error":{"code":"unauthorized"}}"#))
+            .expect("authorization response is valid");
+    }
+    if !origin_allowed(request.headers(), &state.loopback_origin) {
+        return reject_origin();
+    }
+    next.run(request).await
 }

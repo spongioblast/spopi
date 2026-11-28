@@ -4,8 +4,8 @@
 use super::auth::{is_public_http_request, trusted_loopback_request};
 use super::session_view::messages_from_entries_response;
 use super::ws::{
-    extension_ui_requires_owner, runtime_request_timeout, track_connect, track_disconnect,
-    RUNTIME_INTERACTIVE_REQUEST_TIMEOUT, RUNTIME_REQUEST_TIMEOUT, RUNTIME_STATE_REQUEST_TIMEOUT,
+    runtime_request_timeout, track_connect, track_disconnect, RUNTIME_INTERACTIVE_REQUEST_TIMEOUT,
+    RUNTIME_REQUEST_TIMEOUT, RUNTIME_STATE_REQUEST_TIMEOUT,
 };
 use super::{bundled_skill_dir, parse_host_port_override, HostServer};
 use crate::data::metadata_store::MetadataStore;
@@ -89,6 +89,9 @@ fn exposes_static_assets_and_only_the_minimum_unauthenticated_protocol_routes() 
         (Method::GET, "/api/files/content"),
         (Method::GET, "/api/files/stat"),
         (Method::DELETE, "/api/files/content"),
+        (Method::POST, "/api/files/create"),
+        (Method::POST, "/api/files/rename"),
+        (Method::POST, "/api/files/delete"),
         (Method::GET, "/health/runtime"),
     ] {
         assert!(!is_public_http_request(&method, path), "{path}");
@@ -133,22 +136,6 @@ fn loopback_authority_requires_actual_peer_and_accepts_supported_hosts() {
     let mut ipv6_headers = HeaderMap::new();
     ipv6_headers.insert("host", HeaderValue::from_static("[::1]:57620"));
     assert!(trusted_loopback_request(ipv6_peer, &ipv6_headers, &uri));
-}
-
-#[test]
-fn only_blocking_extension_ui_requests_require_the_session_owner() {
-    assert!(extension_ui_requires_owner(&json!({
-        "type": "extension_ui_request",
-        "method": "select"
-    })));
-    assert!(!extension_ui_requires_owner(&json!({
-        "type": "extension_ui_request",
-        "method": "notify",
-        "message": "{\"__spopiConfig\":\"cfg-1\",\"ok\":true}"
-    })));
-    assert!(!extension_ui_requires_owner(&json!({
-        "type": "agent_start"
-    })));
 }
 
 #[test]
@@ -685,6 +672,116 @@ async fn routes_preference_operations_through_host_requests() {
             .unwrap(),
         None
     );
+
+    drop(host);
+    let _ = fs::remove_dir_all(temp);
+}
+
+#[tokio::test]
+async fn preference_writes_fan_out_with_the_writer_client_id() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp = std::env::temp_dir().join(format!("spopi-host-pref-fanout-{nonce}"));
+    let public = temp.join("public");
+    fs::create_dir_all(&public).unwrap();
+    fs::write(public.join("index.html"), "SPOPI").unwrap();
+    let metadata = Arc::new(Mutex::new(
+        MetadataStore::open(&temp.join("spopi.sqlite3")).unwrap(),
+    ));
+    let host = HostServer::start_with_workspaces(
+        public,
+        PiRuntime::new(32),
+        std::collections::HashMap::new(),
+        None,
+        Some(metadata),
+    )
+    .await
+    .unwrap();
+    let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
+
+    async fn connect(
+        url: &str,
+        client_id: &str,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
+    {
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
+                    "type": "hello",
+                    "protocolVersion": 2,
+                    "clientType": "desktop",
+                    "clientId": client_id
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let ack = socket.next().await.unwrap().unwrap();
+        let ack: serde_json::Value = serde_json::from_str(ack.to_text().unwrap()).unwrap();
+        assert_eq!(ack["type"], "hello_ack");
+        socket
+    }
+
+    async fn recv_type(
+        socket: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        want: &str,
+    ) -> serde_json::Value {
+        for _ in 0..8 {
+            let message = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+                .await
+                .expect("frame")
+                .unwrap()
+                .unwrap();
+            let frame: serde_json::Value =
+                serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if frame["type"] == want {
+                return frame;
+            }
+        }
+        panic!("missing {want}");
+    }
+
+    let mut actor = connect(&ws_url, "desktop-a").await;
+    let mut observer = connect(&ws_url, "desktop-b").await;
+    actor
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!({
+                "type": "host_request",
+                "requestId": "pref-set",
+                "operation": "set_preference",
+                "key": "ui.sessions.archived",
+                "value": ["x"]
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let changed = recv_type(&mut observer, "preference_changed").await;
+    assert_eq!(changed["by"], "desktop-a");
+    assert_eq!(changed["key"], "ui.sessions.archived");
+    assert_eq!(changed["value"], json!(["x"]));
+
+    actor
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!({
+                "type": "host_request",
+                "requestId": "pref-remove",
+                "operation": "remove_preference",
+                "key": "ui.sessions.archived"
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let removed = recv_type(&mut observer, "preference_changed").await;
+    assert_eq!(removed["by"], "desktop-a");
+    assert_eq!(removed["key"], "ui.sessions.archived");
+    assert!(removed["value"].is_null());
 
     drop(host);
     let _ = fs::remove_dir_all(temp);
@@ -1323,6 +1420,261 @@ async fn phone_access_comes_back_after_a_restart_only_when_it_was_on() {
         .unwrap();
     assert_eq!(reply["ok"], true);
     assert_eq!(enabled(), Some(json!(false)));
+    drop(host);
+    let _ = fs::remove_dir_all(temp);
+}
+
+#[tokio::test]
+async fn host_page_origin_is_required_for_upgrade_and_api_post() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp = std::env::temp_dir().join(format!("spopi-host-origin-{nonce}"));
+    let public = temp.join("public");
+    fs::create_dir_all(&public).unwrap();
+    fs::write(public.join("index.html"), "SPOPI").unwrap();
+    let host = HostServer::start_with_workspaces(
+        public,
+        PiRuntime::new(32),
+        std::collections::HashMap::new(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let origin = host.origin().to_string();
+    let addr = origin.trim_start_matches("http://").to_string();
+    let port = addr.rsplit(':').next().unwrap();
+    let localhost = format!("http://localhost:{port}");
+
+    let upgrade = |origin_header: Option<&str>| {
+        let mut request = format!(
+            "GET /v2/ws HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        );
+        if let Some(value) = origin_header {
+            request.push_str(&format!("Origin: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        request
+    };
+    let post = |origin_header: Option<&str>| {
+        let body = r#"{"claimId":"probe"}"#;
+        let mut request = format!(
+            "POST /api/phone/decide HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+            body.len()
+        );
+        if let Some(value) = origin_header {
+            request.push_str(&format!("Origin: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+        request
+    };
+    let status = |response: &str| {
+        response
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(0)
+    };
+
+    let foreign = exchange(&addr, &upgrade(Some("https://example.com"))).await;
+    assert_eq!(status(&foreign), 403, "{foreign}");
+    assert!(foreign.contains("origin_not_allowed"), "{foreign}");
+    let null_origin = exchange(&addr, &upgrade(Some("null"))).await;
+    assert_eq!(status(&null_origin), 403, "{null_origin}");
+    assert!(null_origin.contains("origin_not_allowed"), "{null_origin}");
+    let absent = exchange(&addr, &upgrade(None)).await;
+    assert_eq!(status(&absent), 101, "{absent}");
+    let own = exchange(&addr, &upgrade(Some(&origin))).await;
+    assert_eq!(status(&own), 101, "{own}");
+    let by_name = exchange(&addr, &upgrade(Some(&localhost))).await;
+    assert_eq!(status(&by_name), 101, "{by_name}");
+
+    let post_foreign = exchange(&addr, &post(Some("https://example.com"))).await;
+    assert_eq!(status(&post_foreign), 403, "{post_foreign}");
+    assert!(
+        post_foreign.contains("origin_not_allowed"),
+        "{post_foreign}"
+    );
+    let post_null = exchange(&addr, &post(Some("null"))).await;
+    assert_eq!(status(&post_null), 403, "{post_null}");
+    let post_absent = exchange(&addr, &post(None)).await;
+    assert_eq!(status(&post_absent), 200, "{post_absent}");
+    assert!(post_absent.contains("unknown_claim"), "{post_absent}");
+    let post_own = exchange(&addr, &post(Some(&origin))).await;
+    assert_eq!(status(&post_own), 200, "{post_own}");
+    assert!(post_own.contains("unknown_claim"), "{post_own}");
+    let post_localhost = exchange(&addr, &post(Some(&localhost))).await;
+    assert_eq!(status(&post_localhost), 200, "{post_localhost}");
+    let post_tauri = exchange(&addr, &post(Some("http://tauri.localhost"))).await;
+    assert_eq!(status(&post_tauri), 200, "{post_tauri}");
+    let post_tauri_scheme = exchange(&addr, &post(Some("tauri://localhost"))).await;
+    assert_eq!(status(&post_tauri_scheme), 200, "{post_tauri_scheme}");
+
+    drop(host);
+    let _ = fs::remove_dir_all(temp);
+}
+
+async fn exchange(addr: &str, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if http_response_complete(&buf) {
+                    break;
+                }
+            }
+            Ok(Err(error)) => panic!("reading {addr}: {error}"),
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn http_response_complete(buf: &[u8]) -> bool {
+    let Some(split) = buf.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let header_end = split + 4;
+    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    let status = headers
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok());
+    if status == Some(101) {
+        return true;
+    }
+    let length = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    });
+    match length {
+        Some(length) => buf.len() >= header_end + length,
+        None => false,
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_never_reads_is_dropped_and_the_host_keeps_serving() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp = std::env::temp_dir().join(format!("spopi-host-ws-full-{nonce}"));
+    let public = temp.join("public");
+    fs::create_dir_all(&public).unwrap();
+    fs::write(public.join("index.html"), "SPOPI").unwrap();
+    let host = HostServer::start_with_workspaces(
+        public,
+        PiRuntime::new(32),
+        std::collections::HashMap::new(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
+    let (mut slow, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    slow.send(tokio_tungstenite::tungstenite::Message::Text(
+        json!({
+            "type": "hello",
+            "protocolVersion": 2,
+            "clientType": "desktop",
+            "clientId": "slow-client"
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let ack = slow.next().await.unwrap().unwrap();
+    assert!(ack.to_text().unwrap().contains("hello_ack"));
+
+    let pad = "q".repeat(2048);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut sent = 0usize;
+    while tokio::time::Instant::now() < deadline {
+        let open = host
+            .state
+            .ws_clients
+            .lock()
+            .map(|clients| clients.get("slow-client").copied().unwrap_or(0))
+            .unwrap_or(0);
+        if open == 0 {
+            break;
+        }
+        let _ = host.state.fanout.send(json!({
+            "type": "ui_reload",
+            "kind": format!("fill-{sent}"),
+            "pad": pad,
+        }));
+        sent += 1;
+        tokio::task::yield_now().await;
+    }
+    let still_open = host
+        .state
+        .ws_clients
+        .lock()
+        .map(|clients| clients.get("slow-client").copied().unwrap_or(0))
+        .unwrap_or(0);
+    assert_eq!(
+        still_open, 0,
+        "slow client still connected after {sent} frames"
+    );
+
+    let mut saw_close = false;
+    let read_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    while tokio::time::Instant::now() < read_deadline {
+        match tokio::time::timeout(std::time::Duration::from_millis(500), slow.next()).await {
+            Ok(None) | Ok(Some(Err(_))) => {
+                saw_close = true;
+                break;
+            }
+            Ok(Some(Ok(message))) if message.is_close() => {
+                saw_close = true;
+                break;
+            }
+            Ok(Some(Ok(_))) => {}
+            // The suite runs many hosts at once. A single slow poll is not a miss.
+            Err(_) => {}
+        }
+    }
+    assert!(saw_close, "slow client did not observe the socket close");
+
+    let health: serde_json::Value = reqwest::get(format!("{}/health", host.origin()))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(health["status"], "ok");
+
+    let (mut other, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    other
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!({
+                "type": "hello",
+                "protocolVersion": 2,
+                "clientType": "desktop",
+                "clientId": "other-client"
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let other_ack = other.next().await.unwrap().unwrap();
+    assert!(other_ack.to_text().unwrap().contains("hello_ack"));
+    drop(other);
     drop(host);
     let _ = fs::remove_dir_all(temp);
 }

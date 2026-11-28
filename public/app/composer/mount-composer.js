@@ -4,8 +4,18 @@
 import { openRegisteredTree } from "../session/session-tree-host.js";
 import { appKeybindings } from "../ui/keybindings.js";
 import { randomId } from "../utils/random-id.js";
+import {
+  armSteer,
+  disarmSteer,
+  setComposerInput,
+  setComposerWorking,
+  steerArmed,
+} from "./composer-placeholder.js";
 import { mountComposerSubmitHandling } from "./composer-submit.js";
+import { clearOpenDraft } from "./session-drafts.js";
 import { matchCatalogCommand, resolveComposerInput } from "./slash-commands.js";
+
+export { armSteer, disarmSteer };
 
 /**
  * @typedef {import("./slash-commands.js").SlashCommand} SlashCommand
@@ -62,9 +72,10 @@ export function mountComposer({
     if (!input.value.trim() && images.length === 0) return;
     const value = input.value;
     const commandCatalog = getCommandCatalog();
+    const armedSend = steerArmed();
     const intent = resolveComposerInput(value, commandCatalog, {
       working: isWorking(),
-      altKey,
+      altKey: Boolean(altKey) || armedSend,
       images,
     });
     if (intent.kind === "rejected") {
@@ -77,6 +88,7 @@ export function mountComposer({
       await runBuiltin(action, args);
       input.value = "";
       composerAutoResize.sync();
+      clearOpenDraft(sessionIdOf(getTarget()));
       return;
     }
     const catalogCommand = matchCatalogCommand(value, commandCatalog)?.command;
@@ -92,6 +104,9 @@ export function mountComposer({
     commandCompatibility.beginCommand(catalogCommand);
     try {
       await runtime.request(command, getTarget(), { idempotencyKey: randomId() });
+      clearOpenDraft(sessionIdOf(getTarget()));
+      if (armedSend) disarmSteer();
+      setComposerWorking(isWorking());
     } catch (error) {
       input.value = value;
       composerAutoResize.sync();
@@ -122,9 +137,26 @@ export function mountComposer({
     else if (action === "open_tree") void openRegisteredTree();
     else if (action === "show_help") {
       messageRenderer.renderSystemMessage(
-        "Enter sends a prompt; while working Enter steers and Alt+Enter queues a follow-up. Use // for a literal slash.",
+        "Enter sends a prompt. While Pi works, Enter queues the message for after the run and Alt+Enter steers it in after the current step. Use // for a literal slash.",
       );
     }
+  }
+
+  setComposerInput(input);
+  input.addEventListener("blur", () => {
+    if (input.value.trim()) return;
+    if (!steerArmed()) return;
+    disarmSteer();
+    setComposerWorking(isWorking());
+  });
+
+  /**
+   * @param {unknown} target
+   */
+  function sessionIdOf(target) {
+    if (!target || typeof target !== "object") return "";
+    const id = /** @type {{ sessionId?: unknown }} */ (target).sessionId;
+    return typeof id === "string" ? id : "";
   }
 
   mountComposerSubmitHandling({

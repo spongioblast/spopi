@@ -213,9 +213,14 @@ export class HostDataGateway {
    *
    * @param {string} workspaceId
    * @param {string} sessionId
+   * @param {Record<string, unknown>} [range]
    */
-  readSessionMessages(workspaceId, sessionId) {
-    return this.request("read_session_messages", { workspaceId, sessionId });
+  readSessionMessages(workspaceId, sessionId, range) {
+    return this.request("read_session_messages", {
+      workspaceId,
+      sessionId,
+      ...(range && typeof range === "object" ? range : {}),
+    });
   }
 
   /** @param {string} workspaceId */

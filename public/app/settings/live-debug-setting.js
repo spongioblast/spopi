@@ -2,6 +2,7 @@
 // ABOUTME: The host reads it at startup and opens a WebView2 debugging port; a change needs a restart.
 
 import { t } from "../i18n/i18n.js";
+import { confirmBeforeRestart } from "../shell/close-guard.js";
 import { el } from "../ui/dom.js";
 import { row, toggle } from "../ui/settings-controls.js";
 
@@ -19,7 +20,13 @@ export function tauriRelaunch() {
   const g = /** @type {{ __TAURI__?: { process?: { relaunch?: () => Promise<unknown> } } }} */ (
     globalThis
   );
-  return g.__TAURI__?.process?.relaunch ?? null;
+  const relaunch = g.__TAURI__?.process?.relaunch ?? null;
+  if (!relaunch) return null;
+  return async () => {
+    const leave = confirmBeforeRestart();
+    if (leave !== true && !(await leave)) return;
+    return relaunch();
+  };
 }
 
 /** WebView2 is the only WebView with a debugging port SPOPI can open. */

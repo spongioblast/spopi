@@ -17,6 +17,13 @@ pub(crate) async fn dispatch(
                 .await
                 .map_err(|error| ("host_operation_failed", error.to_string()))?
                 .map_err(|message| ("list_pi_packages_failed", message))?;
+            let mut packages = serde_json::to_value(packages)
+                .map_err(|error| ("list_pi_packages_failed", error.to_string()))?;
+            if let Some(items) = packages.as_array_mut() {
+                for item in items {
+                    crate::packages::knowledge::annotate_listed_package(item);
+                }
+            }
             Ok(json!({
                 "type": "host_response",
                 "requestId": request_id,
@@ -63,6 +70,52 @@ pub(crate) async fn dispatch(
                 "cachedAt": catalog.cached_at,
             }))
         }
+        "read_package_config" => {
+            let name = package_config_name(frame)?;
+            let agent = crate::pi::binary::pi_agent_dir();
+            let home = dirs::home_dir();
+            let read = tokio::task::spawn_blocking(move || {
+                crate::packages::knowledge::read_named(&name, agent.as_deref(), home.as_deref())
+            })
+            .await
+            .map_err(|error| ("host_operation_failed", error.to_string()))?
+            .map_err(config_error)?;
+            Ok(json!({
+                "type": "host_response",
+                "requestId": request_id,
+                "operation": "read_package_config",
+                "path": read.path,
+                "content": read.content,
+                "missing": read.missing,
+            }))
+        }
+        "write_package_config" => {
+            let name = package_config_name(frame)?;
+            let content = frame
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| OpError::new("invalid_request", "content must be a string"))?
+                .to_owned();
+            let agent = crate::pi::binary::pi_agent_dir();
+            let home = dirs::home_dir();
+            tokio::task::spawn_blocking(move || {
+                crate::packages::knowledge::write_named(
+                    &name,
+                    &content,
+                    agent.as_deref(),
+                    home.as_deref(),
+                )
+            })
+            .await
+            .map_err(|error| ("host_operation_failed", error.to_string()))?
+            .map_err(config_error)?;
+            Ok(json!({
+                "type": "host_response",
+                "requestId": request_id,
+                "operation": "write_package_config",
+                "ok": true,
+            }))
+        }
         "install_pi_package" | "remove_pi_package" | "update_pi_package" => {
             let source = frame
                 .get("source")
@@ -101,6 +154,38 @@ pub(crate) async fn dispatch(
 const PACKAGE_CATALOG: &str = "https://pi-packages-api.shixin.workers.dev/packages";
 const CATALOG_PAGE_SIZE: u32 = 250;
 const CATALOG_PAGE_CAP: u32 = 20;
+
+fn package_config_name(frame: &Value) -> Result<String, OpError> {
+    frame
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| OpError::new("invalid_request", "name must be a package name"))
+}
+
+fn config_error(error: crate::packages::knowledge::ConfigError) -> OpError {
+    use crate::packages::knowledge::ConfigError;
+    match error {
+        ConfigError::Unknown => OpError::new(
+            "unknown_package",
+            "That package has no config file SPOPI knows",
+        ),
+        ConfigError::NoFile => OpError::new(
+            "no_config_file",
+            "That package keeps its settings in Pi's settings file",
+        ),
+        ConfigError::NoHome => {
+            OpError::new("config_path_unavailable", "The home folder was not found")
+        }
+        ConfigError::NoAgent => {
+            OpError::new("config_path_unavailable", "Pi's agent folder was not found")
+        }
+        ConfigError::InvalidJson(message) => OpError::new("invalid_json", message),
+        ConfigError::Io(message) => OpError::new("config_write_failed", message),
+    }
+}
 
 fn catalog_page_packages(body: &Value) -> Vec<Value> {
     body.get("packages")

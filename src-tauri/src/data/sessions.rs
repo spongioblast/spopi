@@ -53,116 +53,6 @@ impl HostDataPlane {
         Ok(None)
     }
 
-    /// Read session messages directly from the on-disk JSONL file, bypassing
-    /// the Pi runtime process. Returns messages in the same format that Pi's
-    /// `get_messages` command returns. This is a fast path for session switching:
-    /// the UI can render historical messages immediately while the Pi process
-    /// warms up in the background.
-    ///
-    /// For sessions with branched history (forks), this traces back from the
-    /// last message in the file (the tip of the current branch) to reconstruct
-    /// the correct message chain.
-    // Reads Pi's session JSONL directly: no runtime is alive for closed sessions and no RPC lists them.
-    pub fn read_session_messages(
-        &self,
-        workspace_id: &str,
-        session_id: &str,
-    ) -> Result<Vec<serde_json::Value>, HostDataError> {
-        let path = self
-            .resolve_session_path(workspace_id, session_id)?
-            .ok_or_else(|| HostDataError::Io(format!("session {session_id} not found")))?;
-
-        // Collect all JSONL entries: (id, parentId, message_value_if_type_message)
-        let mut all_entries: Vec<(String, Option<String>, Option<serde_json::Value>)> = Vec::new();
-        let mut context_edits: Vec<serde_json::Value> = Vec::new();
-        for entry in read_jsonl_entries(&path)? {
-            let Some(id) = entry
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            let parent_id = entry
-                .get("parentId")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            let message_value =
-                if entry.get("type").and_then(serde_json::Value::as_str) == Some("message") {
-                    entry
-                        .get("message")
-                        .cloned()
-                        .map(|message| message_with_entry_id(message, &id))
-                } else {
-                    None
-                };
-            if entry.get("type").and_then(serde_json::Value::as_str) == Some("context_edit") {
-                context_edits.push(entry.clone());
-            }
-            all_entries.push((id, parent_id, message_value));
-        }
-
-        if all_entries.is_empty() {
-            return Ok(vec![]);
-        }
-
-        // Build id -> index map for parentId traversal
-        let id_to_idx: HashMap<&str, usize> = all_entries
-            .iter()
-            .enumerate()
-            .map(|(i, (id, _, _))| (id.as_str(), i))
-            .collect();
-
-        // Find the last message entry — the tip of the current branch
-        let Some(tip_idx) = all_entries
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, (_, _, msg))| msg.is_some())
-            .map(|(i, _)| i)
-        else {
-            return Ok(vec![]);
-        };
-
-        // Walk back from the tip through parentId links, collecting message entries.
-        // Non-message entries (model_change, thinking_level_change, etc.) are
-        // traversed but not collected.
-        let mut chain: Vec<serde_json::Value> = Vec::new();
-        let mut current = tip_idx;
-        let mut visited = std::collections::HashSet::new();
-        loop {
-            if !visited.insert(current) {
-                break; // cycle guard
-            }
-            if let Some(msg) = &all_entries[current].2 {
-                chain.push(msg.clone());
-            }
-            match all_entries[current].1.as_deref() {
-                None => break,
-                Some(pid) => match id_to_idx.get(pid) {
-                    Some(&idx) => current = idx,
-                    None => break,
-                },
-            }
-        }
-        chain.reverse();
-        let mut visible_ids = std::collections::HashSet::new();
-        for message in &chain {
-            if let Some(id) = message.get("entryId").and_then(serde_json::Value::as_str) {
-                visible_ids.insert(id.to_owned());
-            }
-        }
-        for edit in context_edits {
-            let Some(target) = edit.get("targetId").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            if visible_ids.contains(target) {
-                chain.push(edit);
-            }
-        }
-        Ok(chain)
-    }
-
     // Reads Pi's session JSONL directly: no runtime is alive for closed sessions and no RPC lists them.
     pub fn list_sessions(&self, workspace_id: &str) -> Result<Vec<SessionSummary>, HostDataError> {
         let workspace = self.workspace_root(workspace_id)?;
@@ -249,6 +139,7 @@ impl HostDataPlane {
             if !requested.contains(session_id.as_str()) {
                 continue;
             }
+            self.forget_cached_session_messages(&path);
             match remove_session_file_trash_first(&path) {
                 Ok(()) => {
                     self.forget_indexed_session_path(&session_id);

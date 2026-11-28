@@ -21,8 +21,7 @@ const TERMINAL_ID_BYTES: usize = 12;
 
 /// Live-terminal partition key. Two native windows on the same canonical path
 /// never share live terminals, output, or quotas because their owner ids differ.
-/// `workspaceGeneration` is intentionally absent: it authorizes the *current*
-/// attachment, not the retained partition, so a background workspace can
+/// The key is the owner and the canonical root, so a background workspace can
 /// reattach its terminals when it returns.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TerminalKey {

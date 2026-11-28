@@ -1,8 +1,7 @@
-// ABOUTME: In-window session switch paints from one get_tree call.
-// ABOUTME: A newer navigationGeneration must abort a stale paint.
+// ABOUTME: In-window session switch paints the on-disk transcript, then hydrates Pi's snapshot.
+// ABOUTME: A newer navigationGeneration must abort a stale disk read or hydrate.
 
 import { appRoutePath } from "../utils/router.js";
-import { branchMessages, sessionTreeModel, startSessionTreeModel } from "./session-tree-host.js";
 
 /**
  * @typedef {{
@@ -12,12 +11,11 @@ import { branchMessages, sessionTreeModel, startSessionTreeModel } from "./sessi
  *   setStatus: (kind: string) => void,
  *   loadBootstrapTarget: (route: { name: string, workspaceId: string, sessionId: string }) => Promise<object>,
  *   setDiskHistoryFallback: (value: null) => void,
- *   renderHistory: (messages: Array<object>) => boolean,
- *   convNav: { rebuild: () => void },
+ *   loadDiskHistory?: (sessionId: string, generation: number) => Promise<void>,
  *   adoptTarget: (target: object, opts?: { updateRoute?: boolean }) => Promise<void>,
  *   history: { pushState: (state: null, title: string, url: string) => void },
- *   extensionUi: { flushForegroundQueue: () => Promise<void> },
  *   runtime: { request: (cmd: object, target?: object) => Promise<unknown> },
+ *   hydrateSnapshotOnce: () => Promise<void>,
  * }} SwitchSessionContext
  */
 
@@ -35,28 +33,22 @@ export async function switchSessionTo(sessionId, ctx) {
   if (generation !== ctx.getGeneration()) return;
   ctx.setDiskHistoryFallback(null);
   await ctx.adoptTarget(nextTarget, { updateRoute: false });
+  if (generation !== ctx.getGeneration()) return;
   const target = ctx.getTarget();
   ctx.history.pushState(
     null,
     "",
     appRoutePath({ name: "session", workspaceId: target.workspaceId, sessionId: target.sessionId }),
   );
-  ctx.setStatus("connected");
+  if (generation !== ctx.getGeneration()) return;
   try {
-    const treeModel =
-      sessionTreeModel() ||
-      startSessionTreeModel({
-        request: (cmd, next) => ctx.runtime.request(cmd, /** @type {object} */ (next)),
-        getTarget: () => ctx.getTarget(),
-      });
-    await treeModel.load();
+    await ctx.loadDiskHistory?.(target.sessionId, generation);
     if (generation !== ctx.getGeneration()) return;
-    const hadInFlightPrompt = ctx.renderHistory(branchMessages());
-    ctx.convNav.rebuild();
-    if (hadInFlightPrompt) await ctx.extensionUi.flushForegroundQueue();
+    await ctx.hydrateSnapshotOnce();
+    if (generation !== ctx.getGeneration()) return;
   } catch (error) {
     if (generation !== ctx.getGeneration()) return;
-    console.warn("[switchSession] get_tree failed:", error);
+    console.warn("[switchSession] session history failed to load:", error);
     ctx.setStatus("connected");
   }
 }

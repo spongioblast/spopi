@@ -173,6 +173,7 @@ fn stale_reader_and_close_do_not_touch_replacement_generation() {
             master: pair.master,
             writer,
             child: None,
+            startup_checked: false,
             #[cfg(windows)]
             job: None,
         },

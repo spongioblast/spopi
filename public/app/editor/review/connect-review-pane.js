@@ -7,6 +7,7 @@ import {
   paintReview,
   setReviewCommands,
   setReviewDrafts,
+  setReviewGit,
   setReviewPackageSend,
   setReviewSend,
   setReviewSources,
@@ -17,8 +18,22 @@ import { createReviewSources } from "./review-sources.js";
 /**
  * @typedef {{ workspaceId?: string, sessionId?: string, instanceId?: string }} ReviewTarget
  * @typedef {{
- *   panel?: { notGitRepo?: boolean, snapshot?: { entries?: unknown[] } | null } | null,
- *   client: { fileAtHeadText: (id: string) => Promise<unknown> },
+ *   path?: string,
+ *   group?: string,
+ *   pathBytesBase64?: string,
+ *   status?: string,
+ * }} ReviewGitDetail
+ * @typedef {{
+ *   panel?: {
+ *     notGitRepo?: boolean,
+ *     snapshot?: { entries?: unknown[] } | null,
+ *     refresh?: () => unknown,
+ *     adjacentEntry?: (group: string, pathBytesBase64: string, delta: number) => ReviewGitDetail | null,
+ *   } | null,
+ *   client: {
+ *     fileAtHeadText: (id: string) => Promise<unknown>,
+ *     sendAndAwait?: (payload: Record<string, unknown>) => Promise<unknown>,
+ *   },
  * }} ReviewGitPanel
  */
 
@@ -48,6 +63,26 @@ export function connectReviewPane({
   randomId,
   t,
 }) {
+  setReviewGit({
+    diff: (group, pathBytesBase64) => {
+      const client = getGitPanel()?.client;
+      if (!client?.sendAndAwait) return Promise.resolve(null);
+      return client.sendAndAwait({ type: "diff", group, pathBytesBase64 });
+    },
+    refresh: () => {
+      getGitPanel()?.panel?.refresh?.();
+    },
+    adjacent: (group, pathBytesBase64, delta) => {
+      const next = getGitPanel()?.panel?.adjacentEntry?.(group, pathBytesBase64, delta);
+      if (!next?.group || !next.pathBytesBase64) return null;
+      return {
+        path: next.path || "",
+        group: next.group,
+        pathBytesBase64: next.pathBytesBase64,
+        status: next.status || "M",
+      };
+    },
+  });
   setReviewSources(
     createReviewSources({
       control,
@@ -114,6 +149,7 @@ export function connectReviewPane({
   setReviewCommands({
     has: hasCommand,
     historyInstalled: () => workspaceHistoryCommands(listCommands()).length > 0,
+    isWorking,
     run: (command) =>
       runtime.request({ type: "prompt", message: command }, getTarget(), {
         idempotencyKey: randomId(),

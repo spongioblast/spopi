@@ -8,6 +8,8 @@
  *   name: string,
  *   why: string,
  *   enables: string,
+ *   counted?: boolean,
+ *   guidedSetup?: boolean,
  * }} RecommendedPackage
  *
  * @typedef {{
@@ -19,8 +21,6 @@
  * @typedef {{
  *   checkpoints: boolean,
  *   workers: boolean,
- *   context: boolean,
- *   fff: boolean,
  * }} CapabilityState
  *
  * @typedef {keyof CapabilityState} CapabilityFeature
@@ -41,28 +41,18 @@ export const RECOMMENDED_PACKAGES = [
     enables: "workers",
   },
   {
-    source: "npm:pi-context-view",
-    name: "pi-context-view",
-    why: "packages.recommended.context.why",
-    enables: "context",
-  },
-  {
-    source: "npm:@ff-labs/pi-fff",
-    name: "@ff-labs/pi-fff",
-    why: "packages.recommended.fff.why",
-    enables: "fff",
-  },
-  {
-    source: "npm:@pify/worktree",
-    name: "@pify/worktree",
-    why: "packages.recommended.worktrees.why",
-    enables: "worktrees",
-  },
-  {
     source: "npm:pi-web-access",
     name: "pi-web-access",
     why: "packages.recommended.web.why",
     enables: "web",
+  },
+  {
+    source: "npm:surf-cli",
+    name: "surf-cli",
+    why: "packages.recommended.surf.why",
+    enables: "browser",
+    counted: false,
+    guidedSetup: true,
   },
 ];
 
@@ -89,8 +79,6 @@ export function capabilityState(packages = []) {
   return {
     checkpoints: names.has("pi-workspace-history"),
     workers: [...names].some((name) => name.includes("pi-subagents")),
-    context: names.has("pi-context-view"),
-    fff: [...names].some((name) => name.includes("pi-fff")),
   };
 }
 
@@ -98,11 +86,46 @@ export function capabilityState(packages = []) {
  * @param {PackageRef[]} [packages]
  * @returns {RecommendedPackage[]}
  */
+/**
+ * @param {RecommendedPackage} item
+ * @param {Set<string>} names
+ */
+function isInstalled(item, names) {
+  return names.has(item.name) || [...names].some((name) => name.includes(item.name));
+}
+
+/**
+ * Surf is listed, but it is not part of Install all and not part of the missing count.
+ * @param {PackageRef[]} [packages]
+ * @returns {RecommendedPackage[]}
+ */
 export function missingRecommended(packages = []) {
   const names = installedNames(packages);
-  return RECOMMENDED_PACKAGES.filter(
-    (item) => !names.has(item.name) && ![...names].some((name) => name.includes(item.name)),
-  );
+  return RECOMMENDED_PACKAGES.filter((item) => item.counted !== false && !isInstalled(item, names));
+}
+
+/**
+ * @param {RecommendedPackage | { name: string }} item
+ * @param {PackageRef[]} [packages]
+ */
+export function recommendedInstalled(item, packages = []) {
+  return isInstalled(/** @type {RecommendedPackage} */ (item), installedNames(packages));
+}
+
+/**
+ * @param {unknown} source
+ */
+export function hasGuidedSetup(source) {
+  const name = String(source || "").replace(/^npm:/, "");
+  return RECOMMENDED_PACKAGES.some((item) => item.guidedSetup && item.name === name);
+}
+
+/**
+ * Installed, and Surf has not registered an extension id.
+ * @param {{ guidedSetup?: boolean, extensionId?: string | null } | null | undefined} pkg
+ */
+export function packageNeedsSetup(pkg) {
+  return Boolean(pkg?.guidedSetup) && !String(pkg?.extensionId || "").trim();
 }
 
 /**

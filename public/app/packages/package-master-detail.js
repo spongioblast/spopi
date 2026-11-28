@@ -3,8 +3,13 @@
 
 import { shortenPath } from "../files/path-utils.js";
 import { t } from "../i18n/i18n.js";
-import { appendHealthFailure, displayStatus } from "./package-health.js";
+import { copyText } from "../ui/clipboard.js";
+import { packageCommandText } from "./package-commands.js";
+import { appendHealthFailure, commandsFor, displayStatus } from "./package-health.js";
+import { renderPackageDocLinks } from "./package-links.js";
 import { countsText, emptyNote, iconButton, keyOf } from "./package-manager-parts.js";
+import { packageNeedsSetup } from "./packages-recommended.js";
+import { surfTestText } from "./surf-test-result.js";
 
 /**
  * @typedef {import("./packages-installed.js").ManagedPackage} ManagedPackage
@@ -17,6 +22,13 @@ import { countsText, emptyNote, iconButton, keyOf } from "./package-manager-part
  *   onToggle: (pkg: ManagedPackage, key: string) => void,
  *   onUpdate: (pkg: ManagedPackage, key: string) => void,
  *   onRemove: (pkg: ManagedPackage, key: string) => void,
+ *   onSetup?: (pkg: ManagedPackage) => void,
+ *   onTestSetup?: (pkg: ManagedPackage) => Promise<import("./surf-test-result.js").SurfProbe | null | undefined>,
+ *   onEditConfig?: (pkg: ManagedPackage) => void,
+ *   onOpenSettingsPage?: (tab: string) => void,
+ *   onInsertCommand?: (name: string) => void,
+ *   hasChat?: () => boolean,
+ *   openExternal?: (url: string) => void,
  * }} PackageDetailOptions
  */
 
@@ -126,6 +138,14 @@ function statusRow(label, value, { mono = false } = {}) {
   return row;
 }
 
+function setupBadge() {
+  const badge = document.createElement("span");
+  badge.className = "ui-badge pkg-setup-badge";
+  badge.textContent = t("packages.setup.needed");
+  badge.title = t("packages.setup.needed");
+  return badge;
+}
+
 function updateBadge() {
   const badge = document.createElement("span");
   badge.className = "ui-badge ui-badge--accent pkg-manager-update-badge";
@@ -181,6 +201,7 @@ function sidebarRow(pkg, selectedKey, onSelect) {
   name.title = pkg.packageName || pkg.source;
   top.append(statusDot(status), name);
   if (pkg.updateAvailable === true) top.appendChild(updateBadge());
+  if (packageNeedsSetup(pkg)) top.appendChild(setupBadge());
   row.appendChild(top);
 
   const meta = document.createElement("div");
@@ -288,29 +309,204 @@ export function renderPackageDetail(detailEl, pkg, options) {
     statusGrid.appendChild(statusRow(t("extensions.cwd"), cwd, { mono: true }));
   }
   detailEl.appendChild(statusGrid);
+  appendConfiguration(detailEl, pkg, options);
+  appendCommands(detailEl, pkg, options);
+  appendDocs(detailEl, pkg, options);
+  appendResolved(detailEl, pkg);
+}
 
-  const resolvedTitle = document.createElement("div");
-  resolvedTitle.className = "settings-section-title settings-section-title-small";
-  resolvedTitle.textContent = t("extensions.resolvedResources");
-  detailEl.appendChild(resolvedTitle);
+/**
+ * @param {Element} detailEl
+ * @param {ManagedPackage} pkg
+ * @param {PackageDetailOptions} options
+ */
+function appendConfiguration(detailEl, pkg, options) {
+  const guided = Boolean(pkg.guidedSetup);
+  const file = pkg.configKind === "file" && pkg.configPath;
+  const settings = pkg.configKind === "settings";
+  if (!guided && !file && !settings) return;
+  const section = sectionBlock(t("packages.config.title"));
+  if (guided) section.append(setupLine(pkg, options));
+  if (file && pkg.configPath)
+    section.append(fileLine(pkg.configPath, () => options.onEditConfig?.(pkg)));
+  if (settings) section.append(settingsLine(() => options.onOpenSettingsPage?.("configuration")));
+  detailEl.appendChild(section);
+}
 
+/**
+ * @param {ManagedPackage} pkg
+ * @param {PackageDetailOptions} options
+ */
+function setupLine(pkg, options) {
+  const line = document.createElement("div");
+  line.className = "pkg-setup-line";
+  const needed = packageNeedsSetup(pkg);
+  line.dataset.setup = needed ? "needed" : "connected";
+  const status = document.createElement("span");
+  status.className = "pkg-setup-status";
+  status.textContent = needed
+    ? t("packages.setup.needed")
+    : t("packages.setup.connected", { id: pkg.extensionId || "" });
+  const setup = iconButton(needed ? t("packages.setup.setUp") : t("packages.setup.setUpAgain"));
+  setup.addEventListener("click", () => options.onSetup?.(pkg));
+  const test = iconButton(t("packages.setup.test"));
+  const result = document.createElement("span");
+  result.className = "pkg-setup-result";
+  result.hidden = true;
+  test.addEventListener("click", () => {
+    if (!options.onTestSetup) return;
+    test.disabled = true;
+    result.hidden = false;
+    result.dataset.state = "busy";
+    result.textContent = t("packages.surf.testing");
+    void options
+      .onTestSetup(pkg)
+      .catch((error) => ({
+        ok: false,
+        detail: error instanceof Error ? error.message : String(error || ""),
+      }))
+      .then((probe) => {
+        test.disabled = false;
+        result.dataset.state = probe?.ok ? "done" : "failed";
+        result.textContent = surfTestText(probe);
+      });
+  });
+  line.append(status, setup, test, result);
+  return line;
+}
+
+/**
+ * @param {string} path
+ * @param {() => void} onEdit
+ */
+function fileLine(path, onEdit) {
+  const line = document.createElement("div");
+  line.className = "pkg-config-line";
+  const value = document.createElement("code");
+  value.className = "pkg-config-path";
+  value.textContent = shortenPath(path);
+  value.title = path;
+  const copy = iconButton(t("settings.copyConfigPath"));
+  copy.addEventListener("click", () => {
+    void copyText(path).then(
+      () => {
+        copy.textContent = t("settings.configPathCopied");
+      },
+      () => {
+        copy.textContent = t("settings.configPathCopyFailed");
+      },
+    );
+  });
+  const edit = iconButton(t("packages.config.edit"));
+  edit.addEventListener("click", onEdit);
+  line.append(value, copy, edit);
+  return line;
+}
+
+/**
+ * @param {() => void} onOpen
+ */
+function settingsLine(onOpen) {
+  const line = document.createElement("div");
+  line.className = "pkg-config-line";
+  const text = document.createElement("span");
+  text.textContent = t("packages.config.settings");
+  const open = iconButton(t("packages.config.openSettings"));
+  open.addEventListener("click", onOpen);
+  line.append(text, open);
+  return line;
+}
+
+/**
+ * @param {Element} detailEl
+ * @param {ManagedPackage} pkg
+ * @param {PackageDetailOptions} options
+ */
+function appendCommands(detailEl, pkg, options) {
+  const commands = commandsFor(pkg);
+  if (!commands.length) return;
+  const section = sectionBlock(t("packages.commands.title"));
+  const list = document.createElement("div");
+  list.className = "pkg-command-list";
+  const chat = Boolean(options.hasChat?.());
+  for (const command of commands) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pkg-command";
+    button.dataset.command = command.name;
+    button.disabled = !chat;
+    if (!chat) button.title = t("packages.commands.noChat");
+    const name = document.createElement("span");
+    name.className = "pkg-command-name";
+    name.textContent = packageCommandText(command.name);
+    button.append(name);
+    if (command.description) {
+      const description = document.createElement("span");
+      description.className = "pkg-command-description";
+      description.textContent = command.description;
+      button.append(description);
+    }
+    button.addEventListener("click", () => {
+      if (!options.hasChat?.()) return;
+      options.onInsertCommand?.(command.name);
+    });
+    list.append(button);
+  }
+  section.append(list);
+  detailEl.appendChild(section);
+}
+
+/**
+ * @param {Element} detailEl
+ * @param {ManagedPackage} pkg
+ * @param {PackageDetailOptions} options
+ */
+function appendDocs(detailEl, pkg, options) {
+  const links = renderPackageDocLinks({
+    homepage: pkg.homepage,
+    repository: pkg.repository,
+    open: (url) => options.openExternal?.(url),
+  });
+  if (!links) return;
+  const section = sectionBlock(t("packages.docs.title"));
+  section.append(links);
+  detailEl.appendChild(section);
+}
+
+/**
+ * @param {Element} detailEl
+ * @param {ManagedPackage} pkg
+ */
+function appendResolved(detailEl, pkg) {
+  if (!pkg.resources.length) return;
+  const section = sectionBlock(t("extensions.resolvedResources"));
   const resourceList = document.createElement("div");
   resourceList.className = "pkg-manager-resource-list";
-  if (!pkg.resources.length) {
-    resourceList.appendChild(emptyNote(t("extensions.noResources")));
-  } else {
-    for (const entry of pkg.resources) {
-      const row = document.createElement("div");
-      row.className = "pkg-manager-resource-row";
-      const name = document.createElement("span");
-      name.className = "pkg-manager-resource-name";
-      name.textContent = entry.name;
-      const path = document.createElement("span");
-      path.className = "pkg-manager-resource-path";
-      path.textContent = entry.relativePath;
-      row.append(name, path);
-      resourceList.appendChild(row);
-    }
+  for (const entry of pkg.resources) {
+    const row = document.createElement("div");
+    row.className = "pkg-manager-resource-row";
+    const name = document.createElement("span");
+    name.className = "pkg-manager-resource-name";
+    name.textContent = entry.name;
+    const path = document.createElement("span");
+    path.className = "pkg-manager-resource-path";
+    path.textContent = entry.relativePath;
+    row.append(name, path);
+    resourceList.appendChild(row);
   }
-  detailEl.appendChild(resourceList);
+  section.append(resourceList);
+  detailEl.appendChild(section);
+}
+
+/**
+ * @param {string} title
+ */
+function sectionBlock(title) {
+  const section = document.createElement("section");
+  section.className = "pkg-detail-section";
+  const heading = document.createElement("div");
+  heading.className = "settings-section-title settings-section-title-small";
+  heading.textContent = title;
+  section.append(heading);
+  return section;
 }

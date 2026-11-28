@@ -3,6 +3,7 @@
 
 import { basenameLocalPath } from "../files/path-utils.js";
 import { t } from "../i18n/i18n.js";
+import { isUiStoreHydrated } from "../storage/ui-store.js";
 import { createLoadingPlaceholder } from "../ui/loading-placeholder.js";
 import { isHiddenPath } from "./missing-workspace.js";
 import { readSessionCache, writeSessionCache } from "./session-list-cache.js";
@@ -52,7 +53,9 @@ function hydrateStatuses(sidebar, sessions, { authoritative = false } = {}) {
       if (!listedIds.has(id)) sidebar.streaming.delete(id);
     }
   }
-  saveJson(STORAGE.unread, [...sidebar.unread]);
+  // The cached first paint runs before the saved unread list is loaded.
+  // Keep additions in memory; the first reload unions them and writes once.
+  if (isUiStoreHydrated()) saveJson(STORAGE.unread, [...sidebar.unread]);
 }
 
 /**
@@ -105,6 +108,10 @@ async function loadOpenProject(sidebar) {
       branch: typeof info?.branch === "string" ? info.branch : "",
     };
     if (!sidebar.sessions.some((session) => session.isCurrentWorkspace)) sidebar.render();
+    // Home paints before this returns. Repaint so New worktree follows the same rule.
+    if (typeof document !== "undefined" && document.body?.dataset?.centerMode) {
+      document.dispatchEvent(new CustomEvent("spopi-center-repaint"));
+    }
   } catch {
     // Without the folder the open project shows once its first chat is saved.
   }

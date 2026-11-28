@@ -1,4 +1,4 @@
-// ABOUTME: Holds the session tree panel and the latest get_tree snapshot.
+// ABOUTME: Holds the session tree panel and the tree built from the latest get_entries snapshot.
 // ABOUTME: One model feeds the Info sidebar, the tree tab, and session switch.
 
 /** @type {{ paint: (tree: unknown, options?: { open?: boolean }) => void, show: () => void } | null} */
@@ -152,11 +152,11 @@ export function createSessionTreeModel({ request, getTarget }) {
   }
 
   /**
-   * @param {{ tree?: unknown[], entries?: TreeEntry[], leafId?: string | null }} data
+   * @param {{ entries: TreeEntry[], leafId?: string | null }} data
    */
   function store(data) {
-    tree = Array.isArray(data.tree) ? data.tree : tree;
-    entries = Array.isArray(data.entries) ? data.entries : flatten(tree);
+    entries = data.entries;
+    tree = treeFromEntries(entries);
     activeLeaf =
       typeof data.leafId === "string" ? data.leafId : data.leafId === null ? null : activeLeaf;
     const last = entries.at(-1);
@@ -167,9 +167,9 @@ export function createSessionTreeModel({ request, getTarget }) {
   }
 
   async function load() {
-    const data = dataOf(await request({ type: "get_tree" }, getTarget()));
-    if (!data || !Array.isArray(data.tree)) throw new Error("get_tree failed");
-    return store({ tree: data.tree, leafId: data.leafId ?? null });
+    const data = dataOf(await request({ type: "get_entries" }, getTarget()));
+    if (!data || !Array.isArray(data.entries)) throw new Error("get_entries failed");
+    return store({ entries: data.entries, leafId: data.leafId ?? null });
   }
 
   /**
@@ -187,7 +187,7 @@ export function createSessionTreeModel({ request, getTarget }) {
     }
     entries = [...entries, next];
     lastEntryId = next.id;
-    tree = attach(tree, next);
+    tree = treeFromEntries(entries);
     if (!silent) emit();
     return snapshot();
   }
@@ -260,7 +260,7 @@ function paintSnapshot(snapshot, options) {
 }
 
 /**
- * Messages on the active branch. get_tree nodes carry the message body.
+ * Messages on the active branch. Session entries carry the message body.
  *
  * @param {string} [id]
  */
@@ -274,35 +274,45 @@ export function branchMessages(id) {
 }
 
 /**
- * @param {unknown[]} nodes
- * @param {TreeEntry[]} [out]
+ * @typedef {{ entry: TreeEntry, children: TreeNode[], label?: string, labelTimestamp?: string }} TreeNode
  */
-function flatten(nodes, out = []) {
-  for (const node of nodes || []) {
-    const item = /** @type {{ entry?: TreeEntry, children?: unknown[] }} */ (node);
-    if (item?.entry && typeof item.entry === "object") out.push(item.entry);
-    if (Array.isArray(item?.children)) flatten(item.children, out);
-  }
-  return out;
-}
 
 /**
- * @param {unknown[]} nodes
- * @param {TreeEntry} entry
- * @returns {unknown[]}
+ * Pi's `get_tree` shape, built from the flat `get_entries` list. A long chat nests one level per
+ * entry, deeper than the host's JSON reader accepts, so the tree is assembled here without
+ * recursion. As in Pi, a label entry names its target and an entry whose parent is missing
+ * becomes a root.
+ *
+ * @param {TreeEntry[]} entries
+ * @returns {TreeNode[]}
  */
-function attach(nodes, entry) {
-  /** @type {unknown[]} */
-  const next = nodes.map((node) => {
-    const item = /** @type {{ entry?: TreeEntry, children?: unknown[] }} */ (node);
-    if (item?.entry?.id && item.entry.id === entry.parentId) {
-      return { ...item, children: [...(item.children || []), { entry, children: [] }] };
+export function treeFromEntries(entries) {
+  /** @type {Map<string, { label: string, labelTimestamp?: string }>} */
+  const labels = new Map();
+  for (const entry of entries) {
+    const record = /** @type {{ targetId?: unknown, label?: unknown, timestamp?: unknown }} */ (
+      entry
+    );
+    if (entry?.type !== "label" || typeof record.targetId !== "string") continue;
+    if (typeof record.label === "string" && record.label) {
+      const labelTimestamp = typeof record.timestamp === "string" ? record.timestamp : undefined;
+      labels.set(record.targetId, { label: record.label, labelTimestamp });
+    } else {
+      labels.delete(record.targetId);
     }
-    return {
-      ...item,
-      children: Array.isArray(item?.children) ? attach(item.children, entry) : item?.children,
-    };
-  });
-  if (!entry.parentId) next.push({ entry, children: [] });
-  return next;
+  }
+  /** @type {Map<string, TreeNode>} */
+  const nodes = new Map();
+  for (const entry of entries) {
+    if (typeof entry?.id !== "string") continue;
+    nodes.set(entry.id, { entry, children: [], ...labels.get(entry.id) });
+  }
+  /** @type {TreeNode[]} */
+  const roots = [];
+  for (const node of nodes.values()) {
+    const parentId = node.entry.parentId;
+    const parent = typeof parentId === "string" ? nodes.get(parentId) : undefined;
+    (parent && parent !== node ? parent.children : roots).push(node);
+  }
+  return roots;
 }

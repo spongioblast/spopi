@@ -2,7 +2,7 @@
 // ABOUTME: Rows carry their buttons and keyboard handling; menus, rename, and grouping live in sibling files.
 
 import { t } from "../i18n/i18n.js";
-import { uiStore } from "../storage/ui-store.js";
+import { isUiStoreHydrated, uiStore } from "../storage/ui-store.js";
 import { registerContextMenuHost } from "../ui/context-menu.js";
 import { createIcon } from "../ui/icons.js";
 import { nestWorktreeProjects } from "../worktree/worktree-model.js";
@@ -37,6 +37,11 @@ function resolveRecentSessions(sidebar) {
       /** @returns {session is SidebarSession} */
       (session) => Boolean(session?.id && !sidebar.isArchived(session.id)),
     );
+  // Before the saved list is in, before the host has answered, or while the
+  // answer is still an empty list, pruning would replace the stored ids.
+  if (!isUiStoreHydrated() || !sidebar._loadCommitted || sidebar.sessions.length === 0) {
+    return resolved;
+  }
   const validIds = resolved.map((session) => session.id).filter(Boolean);
   if (JSON.stringify(validIds) !== JSON.stringify(sidebar.recent)) {
     sidebar.recent = /** @type {string[]} */ (validIds);
@@ -221,13 +226,10 @@ export const sidebarRender = /** @satisfies {ThisType<SessionSidebar>} */ ({
     if (session.id === this.activeSessionId) item.classList.add("active");
     if (this.unread.has(session.id)) item.classList.add("unread");
     if (this.streaming.has(session.id)) item.classList.add("streaming", "mirror-live");
+    if (this.needsInput.has(session.id)) item.classList.add("needs-input");
     decorateSessionItem(this, item, {
       selected: session.id === this.activeSessionId,
-      status: this.streaming.has(session.id)
-        ? t("sidebar.statusStreaming")
-        : this.unread.has(session.id)
-          ? t("sidebar.statusUnread")
-          : "",
+      status: this.statusLabel(session.id),
       onActivate: () => this.onSelect(session),
     });
 

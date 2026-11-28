@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.5
+
+### Features
+
+- Surf is a recommended package. Its browser setup opens from the package, and Settings → Dependencies no longer includes it. An installed package's row shows its setup, config file, slash commands, and docs when SPOPI knows them. Surf's **Test** shows Testing… while it runs, then either Connected or that the browser could not be reached.
+- Embedded Pi is 1.6.1. Cache warming defaults to Idle. A tool result that could not be saved in full starts with "Full output was not saved", plus the reason.
+- While Pi is working, Enter queues the message until the run settles. Alt+Enter steers it in after the current step, and a queued follow-up has a Steer button that does the same. The queued messages stay in the tab across a reload and are not sent on their own if Pi is idle.
+- The Files sidebar can create, rename, and delete files and folders. Delete moves them to the recycle bin. Drag a row onto a folder to move it.
+- Find in files can search file names only or names and content, and match case, a whole word, or a regular expression.
+- The message box keeps a draft for each chat, including a new chat before its first message is saved. That new chat stays in the sidebar after you switch away. The last reply has **Retry in a fork**.
+- The row above the composer shows how long the run has lasted, **Checking…** during the end-of-run check, and a countdown while Pi waits to retry.
+- **Diff** in the editor opens that file's uncommitted changes in Review, without opening the Git panel first.
+
+### Fixes
+
+- A long chat opens on its newest turns and older messages load as you scroll up. A jump or search fetches the batch that contains the hit. The host sends only that batch, and when the history on screen already matches Pi, the app no longer downloads Pi's full entry list again. A 58 MB chat now opens in under a second instead of 7 s, and switching back to it takes about 40 ms. A streaming reply stays near 60 fps.
+- The Files search box shows one clear button instead of two.
+- Switching back to a chat whose file has not changed no longer reads it again. Opening the app no longer runs the Windows firewall check; it runs when the Phone settings tab is shown.
+- A run stays Working until Pi settles, including the end-of-run check. If Pi exits during a run, the chat says **Pi stopped.** and offers **Restart**.
+- A message sent while Pi is writing appears under the text already shown. A reload keeps that order.
+- A permission or other prompt from a background chat waits. That row says **Waiting for you**, also for a chat that was new when the prompt came, and opening the chat shows the prompt.
+- Opening the same chat again no longer shows "Cannot sequence session binding: IdentityMismatch" in the message box.
+- Models listed in a `models.json` that starts with a byte order mark (as PowerShell 5.1 writes it) are no longer hidden. Pi accepted the file, but SPOPI showed no models.
+- A model that a Pi extension registers starts on in the model picker. On a fresh profile the composer no longer changes to **No model** once the model list has loaded.
+- Switching back to a running chat shows its current state. If events were missed, the chat reloads.
+- The actions under a message are **Undo last turn** (only the newest message, disabled while Pi works) and **Fork from here**.
+- A page from another site cannot call the local host. It gets 403 `origin_not_allowed`.
+- Archive, favourites, pins, unread, and recent chats load at start. Archive, favourites, pins, and unread stay in sync across windows. A failed save shows a notice and is tried again when the connection returns.
+- The Git panel shows command errors. A selection survives a refresh. A partly staged commit asks once. If the stage moved, the dialog says so. Paths with spaces and unusual characters work. Untracked files are listed one by one, and renames are shown. Git commands no longer block the rest of the app.
+- Review closes the previous chat's turn when you switch chats, and it says when Pi is still working. A card under a steered message opens the whole run. Files a shell command or a subagent changed appear on the card when the run ends. An unchanged file, or one outside a Git repository, says **No git diff for this file**.
+- Streaming text is painted once per frame. A client that stops reading is dropped instead of slowing the host.
+- Closing asks first when a tab is unsaved or a command is running in a terminal. A terminal counts only while a command runs in it, an idle prompt does not ask, and a terminal-only question offers Close anyway or Cancel. That covers the window, quitting, a restart for an update or for live debugging, and opening a chat in another project. A file that is not valid UTF-8 opens read-only. CRLF line endings are kept.
+- Removing, reordering, or sending another queued message no longer drops images that were attached to a steering message.
+- Problems lists only the project check. The file-tree eye shows or hides dotfiles.
+- A paired phone no longer shows the desktop first-start note.
+- The Linux AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). 0.7.4 needed 2.39 and quit at start on older systems.
+- On Windows, a new dock terminal could stay blank from **Manage in Pi** or the header π button. The shell starts now.
+- File icons are redrawn: common file types each have their own symbol.
+- SPOPI no longer recommends pi-context-view, @ff-labs/pi-fff, or @pify/worktree. The home view's New worktree opens SPOPI's own dialog. The live row says Searching, Finding, or Listing for Pi's grep, find, and ls.
+
 ## 0.7.4
 
 ### Features

@@ -20,7 +20,7 @@
       "checkLater": "確認が終わりませんでした。設定 → 依存関係を見てください。",
       "toolsReady": "npm とブラウザは準備できています。残りは設定 → 依存関係の「すべてテスト」で確認できます。",
       "packagesTitle": "おすすめのパッケージ",
-      "packagesBody": "設定 → パッケージ → おすすめからインストールしてください。ターンごとのレビューと取り消し、診断、サブエージェント、ワークツリーが使えるようになります。インストールには npm が必要です。",
+      "packagesBody": "設定 → パッケージ → おすすめからインストールしてください。ターンごとのレビューと取り消し、サブエージェント、ページの取得が使えるようになります。自分のブラウザ用の Surf も一覧にあり、単独で入れます。",
       "packagesAction": "パッケージを開く",
       "npmRequired": "必須: npm (Node.js)",
       "npmRequiredBody": "Pi は npm でパッケージを入れます。このコンピュータでは動いていません。",
@@ -83,11 +83,13 @@
     "pushDetachedHead": "detached HEAD からはプッシュできません。先にブランチをチェックアウトしてください。",
     "pushNoRemote": "このリポジトリにリモートが設定されていません。",
     "pushBusy": "このプロジェクトで別の Git 操作が実行中です。しばらくしてからやり直してください。",
+    "stalePath": "この一覧を表示してから、そのファイルの状態が変わりました。確認してからやり直してください。",
     "commit": "Commit",
     "stats": "+{additions} −{deletions} · ステージ済み {staged} · 変更 {changes} · 未追跡 {untracked}",
     "summary": "{branch} · {upstream} · ↑{ahead} ↓{behind}",
     "noUpstream": "アップストリームが設定されていません",
     "confirmationRequired": "このファイルにはステージ済みと未ステージの変更があります。ファイル全体のコミットを確認しますか？",
+    "stagedChanged": "このメッセージを書いた後で、ステージしたファイルが変わりました。キャンセルして内容を確認するか、もう一度 Commit を押して、今ステージされている内容をコミットしてください。",
     "discardConfirm": "{count} 個のファイルの変更を破棄しますか？この操作は元に戻せません。",
     "truncated": "さらに {count} 件の変更は表示されていません",
     "commitMessageLabel": "コミットメッセージ",
@@ -397,7 +399,7 @@
     "refreshDirectoryAria": "現在のディレクトリ一覧を更新",
     "showHiddenFiles": "隠しファイルを表示",
     "hideHiddenFiles": "隠しファイルを非表示",
-    "showHiddenFilesAria": "ドットファイルや無視されたディレクトリの表示/非表示",
+    "showHiddenFilesAria": "ドットファイルの表示/非表示",
     "openInFileManager": "ファイルマネージャーで開く",
     "close": "ファイルブラウザを閉じる",
     "preview": {
@@ -431,6 +433,7 @@
       "loadError": "ファイルの読み込みに失敗しました",
       "saveError": "ファイルの保存に失敗しました",
       "readOnly": "読み取り専用",
+      "notUtf8": "このファイルは UTF-8 ではありません。保存で壊れないよう、読み取り専用で表示しています。",
       "markitdown": {
         "pythonMissing": "このファイルをプレビューするにはPython 3.10以降をインストールしてください。",
         "pythonTooOld": "Python {version}は古すぎます。Python 3.10以降をインストールしてください。",
@@ -441,9 +444,7 @@
         "remoteImageHidden": "リモート画像は非表示です"
       },
       "conflictMessage": "{name}がディスク上で変更されました。再読み込みしますか、それともディスクバージョンを上書きしますか？",
-      "htmlLive": "HTML ライブプレビュー",
-      "unchangedOne": "… 変更なし {count} 行 …",
-      "unchangedOther": "… 変更なし {count} 行 …"
+      "htmlLive": "HTML ライブプレビュー"
     },
     "unsaved": {
       "title": "未保存の変更",
@@ -462,6 +463,19 @@
     "revealInExplorer": "エクスプローラーで表示",
     "copyPath": "パスをコピー",
     "copyRelativePath": "相対パスをコピー",
+    "newFile": "新しいファイル",
+    "newFolder": "新しいフォルダー",
+    "rename": "名前を変更",
+    "delete": "削除",
+    "deleteTitle": "ごみ箱へ移動",
+    "deleteConfirm": "{name} をごみ箱に移動しますか？ごみ箱から元に戻せます。",
+    "namePlaceholder": "名前",
+    "invalidName": "名前に \\ や / は使えません。",
+    "alreadyExists": "同じ名前のファイルまたはフォルダーが既にあります。",
+    "protectedPath": ".git の中のファイルは変更できません。",
+    "workspaceRoot": "プロジェクトのフォルダー自体は変更できません。",
+    "outsideWorkspace": "そのパスはプロジェクトの外です。",
+    "opFailed": "ファイルを変更できませんでした。",
     "git": {
       "modified": "変更あり",
       "added": "追加済み（ステージ済み）",
@@ -714,7 +728,8 @@
     "pinned": "ピン留め",
     "newChat": "{path}で新しいセッション",
     "statusStreaming": "応答中",
-    "statusUnread": "未読"
+    "statusUnread": "未読",
+    "needsInput": "あなたを待っています"
   },
   "updater": {
     "update": "更新",
@@ -782,7 +797,7 @@
       "npm": {
         "title": "パッケージに必要",
         "label": "npm (Node.js)",
-        "help": "Pi は npm でパッケージを入れます。無いと、おすすめパッケージと Surf はインストールできません。",
+        "help": "Pi は npm でパッケージを入れます。npm がないと、おすすめパッケージは入れられません。",
         "install": "Node.js をインストール",
         "download": "nodejs.org からダウンロード"
       },
@@ -790,7 +805,7 @@
         "title": "Pi のブラウザ",
         "agentBrowser": {
           "label": "開発用ブラウザ (agent-browser)",
-          "help": "ログインのない専用のヘッドレス Chrome です。作ったページやアプリの確認に向いています。"
+          "help": "ログインのない専用の Chrome です。作っているページやアプリの確認に使います。"
         },
         "chrome": {
           "label": "agent-browser 用の Chrome",
@@ -799,26 +814,6 @@
           "downloadHelp": "Chrome for Testing を一度だけダウンロードします。約 206 MB です。",
           "linuxDeps": "それでも起動しないときは、必要なライブラリを入れてください:",
           "noSandbox": "--no-sandbox で動作しています。このシステムでは、パッケージマネージャで入れた Chrome だけが Chrome のサンドボックスを使えます。"
-        },
-        "both": "両方オンのとき、Pi はローカルページに agent-browser を、ウェブに Surf を使います。",
-        "surf": {
-          "label": "自分のブラウザ (Surf)",
-          "help": "ログイン済みの Chrome、Edge、Brave を操作します。調べものやサインインが必要なサイトに向いています。オンの間、そのツールはすべてのプロンプトに入ります。",
-          "setup": "Surf を設定",
-          "step1": "Surf パッケージをインストールします。",
-          "install": "Surf をインストール",
-          "step2": "拡張機能のページを開き、デベロッパーモードをオンにして「パッケージ化されていない拡張機能を読み込む」でこのフォルダを選びます:",
-          "openExtensions": "{browser} で拡張機能のページを開く",
-          "step3": "Surf 拡張機能のカードに表示された ID を貼り付けます:",
-          "extensionId": "拡張機能 ID",
-          "connect": "接続",
-          "connectAgain": "再接続",
-          "invalidId": "拡張機能 ID は a から p の 32 文字です。",
-          "step4": "ブラウザを再起動してから接続をテストします。",
-          "test": "テスト",
-          "snap": "Snap の Chromium は Surf と通信できません。deb の Chrome か Chromium を使ってください。",
-          "noBrowser": "Chrome、Edge、Brave が見つかりませんでした。",
-          "needsNpm": "先に Node.js を入れてください。Surf のパッケージは npm から入ります。"
         }
       }
     },
@@ -1365,8 +1360,7 @@
     "inlineEditWorking": "編集中…",
     "inlineEditNoChange": "Pi は選択範囲を変更しませんでした。",
     "inlineEditStale": "Pi の作業中に選択範囲が変わりました。選択し直してもう一度お試しください。",
-    "selectionAsk": "Pi に聞く",
-    "noChanges": "変更なし"
+    "selectionAsk": "Pi に聞く"
   },
   "dock": {
     "tabs": "パネル",
@@ -1376,12 +1370,6 @@
     "cockpit": "コックピット",
     "status": "セッションとサーバーの指標",
     "noProblems": "問題はありません。ファイルを編集した実行の後、プロジェクトのチェック結果がここに表示されます。",
-    "lensError": "言語チェックに失敗しました",
-    "languageServers": {
-      "none": "言語サーバー: 実行なし",
-      "active": "言語サーバー: {names}",
-      "failed": "失敗: {reason}"
-    },
     "problemSeverity": {
       "error": "エラー",
       "warning": "警告",
@@ -1400,7 +1388,13 @@
   },
   "search": {
     "placeholder": "ファイルを検索",
-    "noHits": "一致なし"
+    "noHits": "一致なし",
+    "matchCase": "大文字と小文字を区別",
+    "wholeWord": "単語単位で一致",
+    "useRegex": "正規表現を使う",
+    "namesOnly": "ファイル名のみ",
+    "regexNeedsRipgrep": "正規表現には PATH 上の ripgrep (rg) が必要です",
+    "invalidRegex": "正規表現が正しくありません"
   },
   "contextInspector": {
     "title": "コンテキスト",
@@ -1449,18 +1443,57 @@
       "workers": {
         "why": "スカウト、ワーカー、レビュアー。入力欄の上で確認、表示、停止"
       },
-      "context": {
-        "why": "モデルが見る実際のプロンプトをたどる"
-      },
-      "fff": {
-        "why": "エージェント側のあいまい検索"
-      },
-      "worktrees": {
-        "why": "git worktree ごとにセッション。作成、入る、マージ、削除"
-      },
       "web": {
-        "why": "指定したページを Pi に取得させる"
+        "why": "ページを検索して取得します。ブラウザは使いません。"
+      },
+      "surf": {
+        "why": "ログイン済みの自分の Chrome、Edge、Brave を、サインインしているサイトで Pi が使えます。ブラウザでの短い設定が必要です。オンの間、そのツールはすべてのプロンプトに入ります。"
       }
+    },
+    "details": "詳細",
+    "setup": {
+      "needed": "設定が必要",
+      "connected": "接続済み、ID {id}",
+      "setUp": "設定",
+      "setUpAgain": "再設定",
+      "test": "テスト"
+    },
+    "commands": {
+      "title": "コマンド",
+      "noChat": "このコマンドを入れるにはチャットを開いてください。"
+    },
+    "docs": {
+      "title": "ドキュメント"
+    },
+    "config": {
+      "title": "設定ファイル",
+      "edit": "編集",
+      "missing": "このファイルはまだありません。保存すると作成されます。",
+      "settings": "このパッケージの設定は Pi の設定ファイルにあります。",
+      "openSettings": "詳細設定を開く",
+      "docs": "ドキュメント",
+      "dialogTitle": "{name}"
+    },
+    "surf": {
+      "title": "Surf を設定",
+      "nodeMissing": "Surf のネイティブホストには Node.js が必要です。",
+      "openDependencies": "依存関係を開く",
+      "stepLoad": "拡張機能のページを開き、デベロッパーモードをオンにして、パッケージ化されていない拡張機能を読み込み、このフォルダを選んでください。",
+      "openExtensions": "{browser} の拡張機能ページを開く",
+      "stepConnect": "Surf 拡張機能カードに表示された ID を貼り付けます。",
+      "extensionId": "拡張機能 ID",
+      "connect": "接続",
+      "connected": "接続済み",
+      "invalidId": "拡張機能 ID は a から p までの 32 文字です。",
+      "stepTest": "ブラウザを再起動してから、接続をテストしてください。",
+      "test": "テスト",
+      "testing": "テスト中…",
+      "working": "接続しました。Surf からブラウザーに届きます。",
+      "failed": "Surf は接続できませんでした。",
+      "browserClosed": "Surf がブラウザーに接続できません。Surf 拡張機能を有効にしてブラウザーを開き、もう一度テストしてください。",
+      "timedOut": "Surf が 8 秒以内に応答しませんでした。",
+      "snap": "Snap の Chromium は Surf と通信できません。deb 版の Chrome か Chromium を使ってください。",
+      "noBrowser": "Chrome、Edge、Brave が見つかりませんでした。"
     }
   },
   "recommended": {
@@ -1481,8 +1514,8 @@
     "newSessionHint": "このプロジェクトでもう一つセッションを始めます。",
     "openFolder": "フォルダを開く",
     "openFolderHint": "このコンピューターのフォルダを選んでプロジェクトとして開きます。フォルダの選択は SPOPI のウィンドウ側で開きます。",
-    "worktree": "新しい worktree タスク",
-    "worktreeHint": "/worktree create を入力します。worktree は同じリポジトリの別の作業コピーで、開いているファイルを変えずに別のブランチで作業できます。",
+    "worktree": "新しい worktree",
+    "worktreeHint": "ブランチ名を尋ね、新しい worktree でチャットを開きます。",
     "models": "ローカルモデル",
     "touched": "このターンのファイル"
   },
@@ -1518,8 +1551,17 @@
     "turnGone": "このターンの変更はもう保存されていません。pi-workspace-history はプロジェクトごとに最近のセッションだけを残します。",
     "noGit": "Git リポジトリではありません",
     "loadFailed": "変更を読み込めませんでした。",
+    "working": "Pi はまだ作業中です。これは最後に完了したターンです。",
+    "gitGroupGone": "このファイルには、このグループの変更はもうありません。",
+    "gitGroup": {
+      "staged": "ステージ済み",
+      "changes": "変更",
+      "untracked": "未追跡",
+      "head": "未コミットの変更"
+    },
     "label": {
       "turn": "ターン {n}",
+      "turnWhole": "ターン {n}（実行全体）",
       "latest": "最新のターン",
       "session": "このセッション",
       "git": "作業ツリー"
@@ -1583,22 +1625,27 @@
       "writing": "{target} を書き込み中",
       "editing": "{target} を編集中",
       "running": "{target} を実行中",
+      "searching": "{target} を検索中",
+      "finding": "{target} を探索中",
+      "listing": "{target} を一覧表示中",
       "tool": "{target} を使用中",
       "thinking": "考え中",
       "answering": "回答を作成中",
-      "working": "作業中"
+      "working": "作業中",
+      "checking": "確認しています…",
+      "elapsedSeconds": "{seconds}秒",
+      "elapsedMinutes": "{minutes}分{seconds}秒",
+      "retrying": "再試行（{attempt}/{max}）",
+      "retryIn": "再試行（{attempt}/{max}）、あと{seconds}秒"
     },
     "steerPlaceholder": "実行中のターンを操縦...",
+    "queuePlaceholder": "メッセージを待機列へ。Alt+Enter で今すぐ操縦",
+    "earlierMessages": "以前のメッセージ",
+    "turnAction": {
+      "restore": "直前のターンを戻す",
+      "fork": "ここから分岐"
+    },
     "turn": {
-      "worked": "{duration} 作業しました",
-      "readFile": "{count} ファイルを読みました",
-      "readFiles": "{count} ファイルを読みました",
-      "ranCommand": "{count} コマンドを実行しました",
-      "ranCommands": "{count} コマンドを実行しました",
-      "editedFile": "{count} ファイルを編集しました",
-      "editedFiles": "{count} ファイルを編集しました",
-      "thought": "{duration} 考えました",
-      "tokens": "入力 {in} / 出力 {out}",
       "changed": {
         "one": "{count} ファイルを変更 +{add} −{del} · レビュー",
         "other": "{count} ファイルを変更 +{add} −{del} · レビュー"
@@ -1618,12 +1665,6 @@
     },
     "customUiTab": "拡張機能",
     "notice": {
-      "compacting": "コンテキストを圧縮しています…",
-      "compacted": "コンテキストを圧縮しました",
-      "compactionFailed": "圧縮に失敗しました",
-      "compactionFailedWith": "圧縮に失敗しました: {error}",
-      "summaryRetryIn": "要約の再試行 {attempt} 回目まで {seconds} 秒",
-      "summaryRetrying": "要約を再試行しています（{source}）",
       "extensionFailed": "拡張機能が失敗しました"
     },
     "piHung": {
@@ -1631,7 +1672,12 @@
       "restart": "Pi を再起動",
       "wait": "待ち続ける",
       "restarting": "Pi を再起動しています…"
-    }
+    },
+    "piExit": {
+      "message": "Pi が停止しました。",
+      "restart": "再起動"
+    },
+    "retryReply": "フォークでやり直す"
   },
   "pair": {
     "allow": "許可",
@@ -1664,6 +1710,15 @@
     "downloadAndInstallUpdateTitle": "アップデートをダウンロードしてインストール",
     "filesTitle": "ファイル",
     "closeTitle": "閉じる",
+    "closeBusyTerminal": "ターミナルでコマンドが実行中です。このウィンドウを閉じると停止します。",
+    "closeBusyTerminals": "ターミナルで {count} 件のコマンドが実行中です。このウィンドウを閉じると停止します。",
+    "closeBusyTerminalLeave": "ターミナルでコマンドが実行中です。このプロジェクトを離れると停止します。",
+    "closeBusyTerminalsLeave": "ターミナルで {count} 件のコマンドが実行中です。このプロジェクトを離れると停止します。",
+    "stopCommandTitle": "実行中のコマンドを停止しますか？",
+    "stopCommandsTitle": "実行中のコマンドをすべて停止しますか？",
+    "closeAnyway": "閉じて停止",
+    "closeTerminalAlso": "ターミナルでコマンドが実行中のため、閉じると停止します。",
+    "closeTerminalsAlso": "ターミナルで {count} 件のコマンドが実行中のため、閉じると停止します。",
     "toggleFileBrowserLabel": "ファイルブラウザを切り替え",
     "keyboardShortcutsLabel": "キーボードショートカット",
     "conversationNavigatorLabel": "会話ナビゲーター",
@@ -1743,6 +1798,8 @@
     "queuedFollowUp": "フォローアップ",
     "removeQueued": "キューのメッセージを削除",
     "sendNowTitle": "現在の応答を停止し(未完了の思考は破棄されます)、今すぐ送信",
+    "steerNow": "操縦",
+    "steerNowTitle": "現在のステップの後に送る。応答は止めない",
     "queue": {
       "header": "{count} 件待機中",
       "steerTitle": "現在のステップの後に送信",
@@ -1775,7 +1832,8 @@
     "center": {
       "dismissNotificationLabel": "通知を閉じる"
     },
-    "title": "通知"
+    "title": "通知",
+    "saveDeferred": "設定を保存できませんでした。接続が戻ると保存されます。"
   },
   "session": {
     "search": {

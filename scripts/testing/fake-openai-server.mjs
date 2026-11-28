@@ -7,6 +7,37 @@ const COMMIT_MARKER = "Generate only an English Git commit message from the supp
 const INLINE_MARKER = "You are an inline code editor.";
 const failOnceSeen = new Map();
 
+// STREAM:long is a performance script, not a smoke step. 4,000 words ("alpha "),
+// three fenced code blocks inserted at 25/50/75%, split into 32-character chunks
+// (750 prose chunks + 3 fences = 753). Each chunk is one SSE event, 12ms apart
+// (~9s). Other markers are unchanged and still win when they appear first.
+const LONG_STREAM_WORDS = 4000;
+const LONG_STREAM_CHUNK_CHARS = 32;
+const LONG_STREAM_PACE_MS = 12;
+const LONG_STREAM_CODE = [
+  "```js\nfunction alpha(n) {\n  return n + 1;\n}\n```\n",
+  "```py\ndef beta(n):\n    return n + 2\n```\n",
+  "```rs\nfn gamma(n: i32) -> i32 {\n    n + 3\n}\n```\n",
+];
+
+/**
+ * @returns {string[]}
+ */
+function longStreamParts() {
+  const prose = "alpha ".repeat(LONG_STREAM_WORDS);
+  /** @type {string[]} */
+  const chunks = [];
+  for (let index = 0; index < prose.length; index += LONG_STREAM_CHUNK_CHARS) {
+    chunks.push(prose.slice(index, index + LONG_STREAM_CHUNK_CHARS));
+  }
+  const at = [0.25, 0.5, 0.75].map((ratio) => Math.floor(chunks.length * ratio));
+  for (let index = LONG_STREAM_CODE.length - 1; index >= 0; index -= 1) {
+    // A newline keeps the fence on its own line so the markdown renderer emits a pre.
+    chunks.splice(at[index], 0, `\n${LONG_STREAM_CODE[index]}`);
+  }
+  return chunks;
+}
+
 /**
  * @param {unknown} message
  * @returns {string}
@@ -60,7 +91,11 @@ function readRequest(body) {
 
 /**
  * @param {ReturnType<typeof readRequest>} request
- * @returns {{ status: number, texts?: string[], tools?: { name: string, arguments: string }[], finish: string }}
+ * The last user message picks the script. First match wins:
+ * FAIL:down, FAIL:once, TOOL:hold, TOOL:read, TOOL:multi, TOOL:write, TOOL:write-auto,
+ * TOOL:guard-protected, TOOL:bash, TOOL:screenshot, TOOL:terminal, TOOL:long,
+ * then any tool result, STREAM:long, the commit and inline system prompts, else "pong".
+ * @returns {{ status: number, texts?: string[], tools?: { name: string, arguments: string }[], finish: string, paceMs?: number }}
  */
 function chooseScript(request) {
   const { lastUser, system, hasToolResult, toolResultText } = request;
@@ -70,6 +105,20 @@ function chooseScript(request) {
     failOnceSeen.set(lastUser, seen + 1);
     if (seen === 0) return { status: 500, finish: "stop" };
     return { status: 200, texts: ["pong"], finish: "stop" };
+  }
+  if (lastUser.includes("TOOL:hold")) {
+    if (!hasToolResult) {
+      return {
+        status: 200,
+        tools: [
+          { name: "bash", arguments: '{"command":"sleep 8"}' },
+          { name: "read", arguments: '{"path":"README.md"}' },
+          { name: "bash", arguments: '{"command":"echo later"}' },
+        ],
+        finish: "tool_calls",
+      };
+    }
+    return { status: 200, texts: ["Held ", "done", "."], finish: "stop" };
   }
   if (lastUser.includes("TOOL:read") && !hasToolResult) {
     return {
@@ -184,6 +233,9 @@ function chooseScript(request) {
     return { status: 200, texts: [digest ? "Digest seen." : "Full output seen."], finish: "stop" };
   }
   if (hasToolResult) return { status: 200, texts: ["Read ", "done", "."], finish: "stop" };
+  if (lastUser.includes("STREAM:long")) {
+    return { status: 200, texts: longStreamParts(), finish: "stop", paceMs: LONG_STREAM_PACE_MS };
+  }
   if (system.includes(COMMIT_MARKER)) {
     return { status: 200, texts: ["feat: fake commit message"], finish: "stop" };
   }
@@ -199,8 +251,9 @@ function chooseScript(request) {
  * @param {NonNullable<ReturnType<typeof chooseScript>["texts"]>} texts
  * @param {ReturnType<typeof chooseScript>["tools"]} tools
  * @param {string} finish
+ * @param {number} [paceMs]
  */
-function writeStream(response, texts, tools, finish) {
+async function writeStream(response, texts, tools, finish, paceMs = 0) {
   response.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
@@ -238,6 +291,9 @@ function writeStream(response, texts, tools, finish) {
       choices: [{ index: 0, delta: { content: text }, finish_reason: null }],
     };
     response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+    if (paceMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, paceMs));
+    }
   }
   const done = {
     id,
@@ -305,7 +361,15 @@ const server = http.createServer((request, response) => {
       );
       return;
     }
-    writeStream(response, script.texts || [], script.tools, script.finish);
+    void writeStream(
+      response,
+      script.texts || [],
+      script.tools,
+      script.finish,
+      script.paceMs || 0,
+    ).catch(() => {
+      if (!response.writableEnded) response.end();
+    });
   });
 });
 

@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::SystemTime;
 pub(crate) mod app_paths;
 pub(crate) mod atomic_json;
 mod costs;
+mod file_ops;
 mod files;
 pub(crate) mod metadata_store;
 pub(crate) mod paths;
@@ -19,6 +19,8 @@ pub(crate) mod review_draft_store;
 mod search;
 pub(crate) mod session_dirs;
 mod session_format;
+mod session_messages;
+pub(crate) use session_messages::{MessagePage, MessageWindow};
 pub(crate) mod session_relocate;
 pub(crate) mod session_ui_profile_store;
 mod sessions;
@@ -99,6 +101,8 @@ pub struct FileContent {
     pub is_binary: bool,
     pub truncated: bool,
     pub editable: bool,
+    /// True when the bytes are not valid UTF-8. The text is for display only.
+    pub lossy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -116,23 +120,6 @@ pub struct ConvertibleFile {
     pub size: u64,
     pub mtime_ms: f64,
     pub mime_type: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitStatResult {
-    pub is_git_repository: bool,
-    pub files_changed: u32,
-    pub insertions: u32,
-    pub deletions: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitDiffResult {
-    pub supported: bool,
-    pub status: Option<String>,
-    pub patch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -170,7 +157,7 @@ pub struct SessionSummary {
     pub worktree_of: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileKind {
     File,
@@ -288,6 +275,10 @@ pub enum HostDataError {
     NotDirectory,
     NotFile,
     InvalidMentionQuery,
+    WorkspaceRoot,
+    AlreadyExists,
+    InvalidName,
+    ProtectedPath,
     Io(String),
 }
 
@@ -296,6 +287,9 @@ pub struct HostDataPlane {
     pub(crate) workspace_roots: Arc<RwLock<HashMap<String, PathBuf>>>,
     pub(crate) session_root: Option<PathBuf>,
     pub(crate) session_summary_cache: Arc<RwLock<HashMap<PathBuf, CachedSessionSummary>>>,
+    /// Message chains for reopen. Keyed by canonical path, length, and mtime
+    /// (an append changes those). At most four chats, or 160MB of JSON.
+    pub(crate) session_message_cache: Arc<Mutex<session_messages::SessionMessageCache>>,
     pub(crate) cost_metrics_cache: Arc<Mutex<HashMap<PathBuf, CachedMetrics>>>,
     // session_id -> file path. `resolve_session_path` is on the hot path for
     // every session switch (it backs the disk-history fast path and lazy
@@ -309,6 +303,7 @@ pub struct HostDataPlane {
     pub(crate) meta_cache: Option<Arc<Mutex<crate::data::metadata_store::MetadataStore>>>,
 }
 
+#[cfg(test)]
 pub(crate) fn message_with_entry_id(
     mut message: serde_json::Value,
     entry_id: &str,
@@ -355,49 +350,26 @@ pub(crate) fn remove_session_file_trash_first(path: &std::path::Path) -> std::io
     })
 }
 
-/// Parse a number from `git diff --shortstat` output for a given keyword.
-/// e.g. `parse_shortstat_num("3 files changed, 10 insertions(+)", "insertion")` → 10
-pub(crate) fn parse_shortstat_num(line: &str, keyword: &str) -> u32 {
-    line.split(',')
-        .find_map(|part| {
-            let part = part.trim();
-            if part.contains(keyword) {
-                part.split_whitespace().next().and_then(|n| n.parse().ok())
-            } else {
-                None
-            }
-        })
-        .unwrap_or(0)
+pub(crate) struct GitCapture {
+    pub stdout: Vec<u8>,
+    pub success: bool,
 }
 
-/// Git is optional. Spawn failures (missing binary, stripped GUI PATH) must
-/// not become host I/O errors — SPOPI should keep running without git.
-pub(crate) fn git_output(mut command: Command) -> Option<std::process::Output> {
-    command.output().ok()
-}
-
-pub(crate) fn git_command_at(root: &Path) -> Command {
-    let mut command = Command::new("git");
-    crate::platform::windows_child::hide_console(&mut command);
-    command
-        .current_dir(root)
-        .env("LC_ALL", "C")
-        .env("GIT_OPTIONAL_LOCKS", "0");
-    command
-}
-
-pub(crate) fn git_at(root: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut command = git_command_at(root);
-    command.args(args);
-    git_output(command)
-}
-
-pub(crate) fn empty_git_stat() -> GitStatResult {
-    GitStatResult {
-        is_git_repository: false,
-        files_changed: 0,
-        insertions: 0,
-        deletions: 0,
+/// Git is optional. A missing binary or a read that hits the deadline is
+/// `None`, so workspace info stays available without git. A finished process
+/// is returned either way: `git diff` can exit non-zero and still print stdout.
+pub(crate) fn git_at(root: &Path, args: &[&str]) -> Option<GitCapture> {
+    let owned = args
+        .iter()
+        .copied()
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    let mut command = crate::git::git_command(root, owned);
+    // Keep git's text in English so callers can match words such as "true" and "HEAD".
+    command.env("LC_ALL", "C");
+    match crate::git::run_git(command, crate::git::GIT_READ_DEADLINE) {
+        Ok((stdout, _stderr, success)) => Some(GitCapture { stdout, success }),
+        Err(_) => None,
     }
 }
 
@@ -424,6 +396,9 @@ impl HostDataPlane {
             workspace_roots: Arc::new(RwLock::new(canonical)),
             session_root: None,
             session_summary_cache: Arc::new(RwLock::new(HashMap::new())),
+            session_message_cache: Arc::new(Mutex::new(
+                session_messages::SessionMessageCache::new(),
+            )),
             cost_metrics_cache: Arc::new(Mutex::new(HashMap::new())),
             session_path_index: Arc::new(RwLock::new(HashMap::new())),
             meta_cache: None,
@@ -542,23 +517,10 @@ impl HostDataPlane {
     }
 
     /// Return the workspace path and its current git metadata (repository
-    /// name + branch) for the sidebar hover quick-info card. The JSON shape
-    /// (`{ isGit, repository, branch, path, gitBranch }`) matches the
-    /// `/api/workspace-info` contract consumed by `WorkspaceQuickInfo`.
+    /// name + branch) for the sidebar hover card. The WebSocket `workspace_info`
+    /// operation returns `{ isGit, repository, branch, path, gitBranch }`.
     pub fn workspace_info(&self, workspace_id: &str) -> Result<WorkspaceInfo, HostDataError> {
         let root = self.workspace_root(workspace_id)?;
-        Self::workspace_info_from_root(&root)
-    }
-
-    /// Variant that accepts an on-disk workspace path directly (used by
-    /// the sidebar which only knows the projectPath, not the internal
-    /// workspace ID). The path is canonicalized before running git.
-    pub fn workspace_info_by_path(
-        &self,
-        workspace_path: &str,
-    ) -> Result<WorkspaceInfo, HostDataError> {
-        let root = paths::canonical_path(Path::new(workspace_path))
-            .map_err(|e| HostDataError::Io(e.to_string()))?;
         Self::workspace_info_from_root(&root)
     }
 
@@ -567,7 +529,7 @@ impl HostDataPlane {
         let Some(check) = git_at(root, &["rev-parse", "--is-inside-work-tree"]) else {
             return Ok(empty_workspace_git(path));
         };
-        if !check.status.success() {
+        if !check.success {
             return Ok(empty_workspace_git(path));
         }
         // Repository name = top-level directory name of the worktree root.
@@ -582,7 +544,7 @@ impl HostDataPlane {
             .to_string();
         // Branch name (None in detached HEAD for git_branch, empty string for branch).
         let branch_out = git_at(root, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .filter(|o| o.status.success())
+            .filter(|output| output.success)
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty() && s != "HEAD");

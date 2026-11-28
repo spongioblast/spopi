@@ -4,6 +4,7 @@
 import { answerPhoneClaim, closePhoneClaim } from "../pair/phone-claim.js";
 import { resyncSessionTree } from "../session/session-tree-host.js";
 import { applyCapabilities } from "../shell/capabilities.js";
+import { applyRemote } from "../storage/ui-store.js";
 
 /**
  * @typedef {{ location?: { protocol?: string, host?: string } }} HostWebSocketEnv
@@ -178,6 +179,15 @@ export class HostRuntimeAdapter {
       }
       if (frame.type === "mcp_config_changed") {
         document.dispatchEvent(new CustomEvent("spopi-pi-config-changed"));
+        return;
+      }
+      if (frame.type === "preference_changed") {
+        const key = typeof frame.key === "string" ? frame.key : "";
+        // Recent order belongs to this window. Taking another window's list
+        // would reshuffle the sidebar the next time it reloads other prefs.
+        if (key && frame.by !== this.#clientId && key !== "ui.sessions.recent") {
+          applyRemote(key, frame.value ?? null);
+        }
         return;
       }
       this.#receive(frame);

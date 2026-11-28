@@ -57,7 +57,6 @@ function fakeTerminal(terminalId) {
     },
     createTab: () => ({}),
   });
-  client.setWorkspaceGeneration(0);
   const panel = { setActiveTerminalId: vi.fn(), expand: vi.fn() };
   return { client, panel, sent };
 }

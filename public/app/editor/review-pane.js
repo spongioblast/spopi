@@ -26,7 +26,7 @@ import { renderReviewList } from "./review/review-list.js";
  * @typedef {"turn" | "session" | "git" | "commit"} ReviewScope
  * @typedef {{ path: string, status?: string, kind?: string, before?: string, after?: string, add?: number, del?: number, diff?: any }} ReviewFile
  * @typedef {{ load: (scopeKey: string, options?: { extraPaths?: string[] }) => Promise<{ files?: ReviewFile[], unavailable?: string, label?: string, turn?: { latest?: boolean } }> }} ReviewSources
- * @typedef {{ run: (command: string) => unknown, has: (name: string) => boolean, historyInstalled?: () => boolean }} ReviewCommands
+ * @typedef {{ run: (command: string) => unknown, has: (name: string) => boolean, historyInstalled?: () => boolean, isWorking?: () => boolean }} ReviewCommands
  */
 
 /** @type {ReviewScope} */
@@ -35,12 +35,21 @@ let index = 0;
 let label = "";
 let turnKey = "turn";
 let turnLatest = false;
+/** A load from the previous chat must not refill Review after a switch. */
+let reviewEpoch = 0;
+/** @type {Record<ReviewScope, number>} */
+const scopeSerial = { turn: 0, session: 0, git: 0, commit: 0 };
 /** @type {string[]} */
 let turnPaths = [];
 /** The chat card's files. They stay when the history has no record of the project. */
 /** @type {ReviewFile[]} */
 let turnCardFiles = [];
 let turnTitle = "";
+/** Chat turn number from the card. A steered id titles the run it belongs to. */
+let turnNumber = 0;
+/** Earlier user entry ids, nearest first. A steer id is not a snapshot key. */
+/** @type {string[]} */
+let turnFallbackIds = [];
 let opened = false;
 /** @type {Record<ReviewScope, ReviewFile[]>} */
 const scopeFiles = { turn: [], session: [], git: [], commit: [] };
@@ -60,6 +69,21 @@ function isPiScope(which) {
 
 /** @type {ReviewSources | null} */
 let sources = null;
+/**
+ * One Git row's patch. The whole-tree loader stays for a click that names no group.
+ * @typedef {{ path: string, group: string, pathBytesBase64: string, status: string }} GitFileRequest
+ * @typedef {{
+ *   diff: (group: string, pathBytesBase64: string) => Promise<unknown>,
+ *   refresh?: () => void,
+ *   adjacent?: (group: string, pathBytesBase64: string, delta: number) => GitFileRequest | null,
+ * }} ReviewGit
+ */
+/** @type {ReviewGit | null} */
+let reviewGit = null;
+/** @type {GitFileRequest | null} */
+let gitFileRequest = null;
+/** A slower click must not replace the diff of a later one. */
+let gitFileSerial = 0;
 /** @type {null | ((message: string, options: { queue?: boolean }) => unknown)} */
 let reviewSend = null;
 /** @type {null | ((message: string) => unknown)} */
@@ -100,6 +124,14 @@ export function setReviewSources(next) {
 }
 
 /**
+ * The Git panel's diff command. A row opens one patch instead of the whole tree.
+ * @param {ReviewGit | null} next
+ */
+export function setReviewGit(next) {
+  reviewGit = next;
+}
+
+/**
  * Pi commands Review can run. /undo and /redo come from pi-workspace-history.
  * @param {ReviewCommands | null} next
  */
@@ -109,18 +141,41 @@ export function setReviewCommands(next) {
 
 /**
  * @param {ReviewScope} which
+ * @param {number} epoch
+ * @param {number} serial
+ */
+function scopeStillCurrent(which, epoch, serial) {
+  return epoch === reviewEpoch && serial === scopeSerial[which];
+}
+
+/**
+ * @param {ReviewScope} which
  * @param {string} [key]
  */
 async function loadScope(which, key = which) {
   if (!sources) return;
+  const epoch = reviewEpoch;
+  const serial = ++scopeSerial[which];
   try {
-    const loaded =
+    let loaded =
       which === "turn"
         ? await sources.load(key, { extraPaths: turnPaths })
         : which === "session"
           ? await sources.load(key, { extraPaths: chatChangedPaths() })
           : await sources.load(key);
+    if (!scopeStillCurrent(which, epoch, serial)) return;
     if (which === "turn" && key !== turnKey) return;
+    // A steered message's id is not a snapshot key. Try earlier user messages, nearest first.
+    if (which === "turn" && loaded?.unavailable === "turnGone") {
+      for (const id of turnFallbackIds) {
+        const alt = await sources.load(`turn:${id}`, { extraPaths: turnPaths });
+        if (!scopeStillCurrent(which, epoch, serial) || key !== turnKey) return;
+        if (alt?.unavailable === "turnGone") continue;
+        if (turnNumber) turnTitle = t("review.label.turnWhole", { n: turnNumber });
+        loaded = alt;
+        break;
+      }
+    }
     if (which === "turn") turnLatest = loaded.turn?.latest === true;
     const keepCard = which === "turn" && loaded.unavailable === "noHistory" && turnCardFiles.length;
     scopeFiles[which] = keepCard
@@ -129,9 +184,11 @@ async function loadScope(which, key = which) {
     scopeUnavailable[which] = loaded.unavailable || "";
     scopeLabel[which] = loaded.label || "";
   } catch {
+    if (!scopeStillCurrent(which, epoch, serial)) return;
     scopeFiles[which] = [];
     scopeUnavailable[which] = "loadFailed";
   }
+  if (!scopeStillCurrent(which, epoch, serial)) return;
   scopeLoaded[which] = true;
   if (opened) paintReview();
 }
@@ -139,12 +196,17 @@ async function loadScope(which, key = which) {
 /**
  * The chat's turn number names the turn; the history's own count restarts when it prunes.
  * Card paths outside the project are listed too, since the history only tracks the project.
- * @param {{ files?: { path?: string, before?: string, after?: string, add?: number, del?: number }[], userEntryId?: string, number?: number }} turn
+ * @param {{ files?: { path?: string, before?: string, after?: string, add?: number, del?: number }[], userEntryId?: string, number?: number, fallbackEntryIds?: string[] }} turn
  */
 export function openTurnReview(turn) {
-  turnKey = turn?.userEntryId ? `turn:${turn.userEntryId}` : "turn";
+  const ownId = turn?.userEntryId || "";
+  turnKey = ownId ? `turn:${ownId}` : "turn";
   turnPaths = (turn?.files || []).map((file) => file.path || "").filter(Boolean);
-  turnTitle = turn?.number ? t("review.label.turn", { n: turn.number }) : "";
+  turnNumber = typeof turn?.number === "number" ? turn.number : 0;
+  turnTitle = turnNumber ? t("review.label.turn", { n: turnNumber }) : "";
+  turnFallbackIds = (Array.isArray(turn?.fallbackEntryIds) ? turn.fallbackEntryIds : [])
+    .filter((id) => typeof id === "string" && id && id !== ownId)
+    .slice(0, 5);
   openReview({
     label: t("review.title"),
     scope: "turn",
@@ -188,7 +250,64 @@ export function showPiReview() {
     scope = "turn";
     index = 0;
   }
+  // "Latest turn" is whoever is in front now, not the turn that was loaded first.
+  if (turnKey === "turn") scopeLoaded[scope] = false;
   showReview();
+}
+
+/**
+ * A chat switch drops the previous chat's files.
+ * An open Pi scope closes: that removes the lead tab and emits `spopi-review-hidden`,
+ * and the shell returns the rail to the panel that was open before Review.
+ * An open Git diff stays and reloads. A commit diff stays; History already sent its patch.
+ */
+export function resetReview() {
+  reviewEpoch += 1;
+  gitFileSerial += 1;
+  const showing = opened ? scope : "";
+  const commitFiles = showing === "commit" ? scopeFiles.commit.slice() : null;
+  const commitLabel = scopeLabel.commit;
+  const commitUnavailable = scopeUnavailable.commit;
+  const keptGit = showing === "git" ? gitFileRequest : null;
+  for (const which of /** @type {ReviewScope[]} */ (["turn", "session", "git", "commit"])) {
+    scopeFiles[which] = [];
+    scopeLoaded[which] = false;
+    scopeUnavailable[which] = "";
+    scopeLabel[which] = "";
+    scopeSerial[which] += 1;
+  }
+  turnKey = "turn";
+  turnPaths = [];
+  turnCardFiles = [];
+  turnTitle = "";
+  turnNumber = 0;
+  turnFallbackIds = [];
+  turnLatest = false;
+  index = 0;
+  label = "";
+  gitFileRequest = null;
+  if (commitFiles) {
+    scopeFiles.commit = commitFiles;
+    scopeLoaded.commit = true;
+    scopeLabel.commit = commitLabel;
+    scopeUnavailable.commit = commitUnavailable;
+    paintReview();
+    return;
+  }
+  if (showing === "turn" || showing === "session") closeReview();
+  else if (keptGit) void showGitPatch(keptGit);
+  else if (showing === "git") void loadScope("git");
+}
+
+/**
+ * The latest turn and the session are stale once a run finishes.
+ * A chosen turn (`turn:<id>`) stays on screen.
+ */
+export function reviewTurnSettled() {
+  scopeLoaded.turn = false;
+  scopeLoaded.session = false;
+  if (!opened || !isPiScope(scope) || turnKey !== "turn") return;
+  void loadScope(scope, scope === "turn" ? turnKey : scope);
 }
 
 /**
@@ -335,6 +454,7 @@ export function paintReview() {
       add: totals.add,
       del: totals.del,
       undoAvailable: undoAvailable(),
+      workingNote: workingNote(),
       emptyText: emptyText(),
       draftCount: reviewDrafts?.list().length || 0,
       draftError,
@@ -392,9 +512,19 @@ export function paintReview() {
 
 /** `/undo` rolls back the newest turn, so it is offered only while that turn or the session is shown. */
 function undoAvailable() {
+  if (commands?.isWorking?.()) return false;
   if (!commands?.has("undo") || unavailableReason()) return false;
   if (scope === "session") return scopeLoaded.session;
   return scope === "turn" && turnLatest;
+}
+
+/** The head explains why Undo is missing: this diff is the last finished turn. */
+function workingNote() {
+  if (!commands?.isWorking?.()) return "";
+  if (scope === "session" || (scope === "turn" && (turnLatest || turnKey === "turn"))) {
+    return t("review.working");
+  }
+  return "";
 }
 
 /**
@@ -424,6 +554,8 @@ function emptyText() {
  * @param {string} command
  */
 function runPiCommand(command) {
+  // pi-workspace-history waits for idle, so a click during a run would undo that run when it ends.
+  if (commands?.isWorking?.()) return;
   closeReview();
   scopeLoaded.turn = false;
   scopeLoaded.session = false;
@@ -471,6 +603,11 @@ function fileDiff(file) {
 
 /** @param {number} delta */
 function step(delta) {
+  if (scope === "git" && gitFileRequest && reviewGit?.adjacent) {
+    const next = reviewGit.adjacent(gitFileRequest.group, gitFileRequest.pathBytesBase64, delta);
+    if (next?.pathBytesBase64) void openGitFile(next);
+    return;
+  }
   const files = scopeFiles[scope];
   if (!files.length) return;
   index = (index + delta + files.length) % files.length;
@@ -602,14 +739,148 @@ function fileTotals(entry) {
 
 /** @param {Event} event */
 function onGitFileRequest(event) {
-  const path = /** @type {CustomEvent} */ (event).detail?.path;
-  void openGitFile(typeof path === "string" ? path : "");
+  const detail = /** @type {CustomEvent} */ (event).detail;
+  void openGitFile(detail && typeof detail === "object" ? detail : {});
 }
 
 /**
+ * @param {string} group
  * @param {string} path
  */
-async function openGitFile(path) {
+function gitGroupTitle(group, path) {
+  const titles = {
+    staged: "review.gitGroup.staged",
+    changes: "review.gitGroup.changes",
+    untracked: "review.gitGroup.untracked",
+    head: "review.gitGroup.head",
+  };
+  const key = titles[/** @type {keyof typeof titles} */ (group)] || "review.label.git";
+  return [t(key), path].filter(Boolean).join(" ");
+}
+
+/**
+ * @param {unknown} frame
+ */
+function gitFrameError(frame) {
+  if (!frame || typeof frame !== "object") return frame == null ? "loadFailed" : "";
+  const record = /** @type {{ type?: string, error?: unknown }} */ (frame);
+  const failed =
+    record.type === "git_command_failed" || record.type === "error" || record.error != null;
+  if (!failed) return "";
+  const error = record.error;
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) {
+    const message = /** @type {{ message?: unknown }} */ (error).message;
+    if (typeof message === "string") return message;
+  }
+  return "git_command_failed";
+}
+
+/**
+ * @param {GitFileRequest} request
+ */
+async function showGitPatch(request) {
+  const serial = ++gitFileSerial;
+  const head = request.group === "head";
+  if (!head) {
+    gitFileRequest = request;
+    scope = "git";
+    index = 0;
+    opened = true;
+    scopeLoaded.git = true;
+    scopeUnavailable.git = "";
+    scopeLabel.git = gitGroupTitle(request.group, request.path);
+    scopeFiles.git = [
+      {
+        path: request.path,
+        status: request.status || "M",
+        kind: "text",
+        diff: diffFromPatch(""),
+      },
+    ];
+    showReview();
+  }
+  /** @type {unknown} */
+  let frame = null;
+  try {
+    frame = (await reviewGit?.diff?.(request.group, request.pathBytesBase64)) ?? null;
+  } catch (error) {
+    frame = {
+      type: "git_command_failed",
+      error: error instanceof Error ? error.message : String(error ?? ""),
+    };
+  }
+  if (serial !== gitFileSerial) return;
+  if (!head && scope !== "git") return;
+  const failure = gitFrameError(frame);
+  const missingRepository = failure.toLowerCase().includes("not a git repository");
+  if (failure.trim() === "stale path" || (head && missingRepository)) {
+    if (head) {
+      document.dispatchEvent(
+        new CustomEvent("spopi-preview-no-diff", { detail: { path: request.path } }),
+      );
+      return;
+    }
+    reviewGit?.refresh?.();
+    scopeFiles.git = [{ path: request.path, status: request.status || "M", kind: "gone" }];
+    scopeUnavailable.git = "";
+    paintReview();
+    return;
+  }
+  if (head) {
+    gitFileRequest = request;
+    scope = "git";
+    index = 0;
+    opened = true;
+    scopeLoaded.git = true;
+    scopeUnavailable.git = "";
+    scopeLabel.git = gitGroupTitle(request.group, request.path);
+  }
+  if (failure) {
+    scopeFiles.git = [];
+    scopeUnavailable.git = "loadFailed";
+    if (head) showReview();
+    paintReview();
+    return;
+  }
+  const record =
+    /** @type {{ diff?: { rawPatch?: unknown, truncated?: unknown, fallbackReason?: unknown }, rawPatch?: unknown, truncated?: unknown, fallbackReason?: unknown }} */ (
+      frame
+    );
+  const body = record.diff && typeof record.diff === "object" ? record.diff : record;
+  const rawPatch = typeof body.rawPatch === "string" ? body.rawPatch : "";
+  const fallback = typeof body.fallbackReason === "string" ? body.fallbackReason : "";
+  const truncated = body.truncated === true;
+  scopeFiles.git = [
+    {
+      path: request.path,
+      status: request.status || "M",
+      kind: fallback === "binary" ? "binary" : truncated ? "tooLarge" : "text",
+      diff: diffFromPatch(rawPatch),
+    },
+  ];
+  if (head) showReview();
+  paintReview();
+}
+
+/**
+ * A row with a group opens that group's patch. A path alone still loads the working tree.
+ * @param {{ path?: string, group?: string, pathBytesBase64?: string, status?: string }} detail
+ */
+async function openGitFile(detail) {
+  const path = typeof detail?.path === "string" ? detail.path : "";
+  const group = typeof detail?.group === "string" ? detail.group : "";
+  const pathBytesBase64 = typeof detail?.pathBytesBase64 === "string" ? detail.pathBytesBase64 : "";
+  if (group && pathBytesBase64) {
+    await showGitPatch({
+      path,
+      group,
+      pathBytesBase64,
+      status: typeof detail?.status === "string" ? detail.status : "M",
+    });
+    return;
+  }
+  gitFileRequest = null;
   scope = "git";
   index = 0;
   opened = true;

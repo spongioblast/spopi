@@ -14,8 +14,11 @@ import {
 import { randomId } from "../utils/random-id.js";
 import { customMessageNote } from "./custom-message-note.js";
 import { deliverNextFollowUp } from "./follow-up-hold.js";
-import { liveLabel } from "./live-label.js";
+import { verifyRunning } from "./live-clock.js";
+import { listTarget, liveLabel, patternTarget } from "./live-label.js";
 import { notifySettled } from "./on-next-settled.js";
+import { createRunThrottle } from "./run-throttle.js";
+import { syncSteerImages } from "./steer-images.js";
 
 /**
  * @typedef {{
@@ -67,13 +70,18 @@ import { notifySettled } from "./on-next-settled.js";
  *     phase?: () => string | null | undefined,
  *   },
  *   workbench: {
- *     noteLensResult: (name: unknown, result: unknown) => void,
- *     live?: { hide: () => void, show: (label: string) => void },
+ *     live?: {
+ *       hide: () => void,
+ *       show: (label: string) => void,
+ *       checking?: () => void,
+ *       retrying?: (info?: Record<string, unknown> | null) => void,
+ *     },
  *     noteTurnMeta?: (element: unknown, meta: Record<string, unknown>) => void,
  *     noteUserTurnActions?: (element: unknown, send: (command: string) => void) => void,
  *     refreshPackageHealth?: (target?: RuntimeEventTarget | null) => void,
  *     refreshHistory?: () => Promise<void> | void,
  *   },
+ *   piExit?: { show?: (sessionId?: string) => void, hide?: () => void },
  *   getTarget: () => RuntimeEventTarget,
  *   setLastShownProviderError: (value: unknown) => void,
  *   assistantMessageStream: {
@@ -113,6 +121,7 @@ import { notifySettled } from "./on-next-settled.js";
  *       targetContainer?: HTMLElement | null,
  *     ) => unknown,
  *     updateStreamingMessage: (element: unknown, content: unknown) => void,
+ *     flushStreamingMessage?: (element: unknown) => void,
  *     finalizeStreamingMessage: (
  *       element: unknown,
  *       usage: unknown,
@@ -129,6 +138,7 @@ import { notifySettled } from "./on-next-settled.js";
  *     adopt: (element: HTMLElement) => void,
  *     fold: (element: HTMLElement) => void,
  *     step: (text: string) => void,
+ *     continueBelow?: (anchor: HTMLElement) => void,
  *   },
  *   setStreaming: (startedAt: number | null, element: unknown) => void,
  *   getStreaming: () => { element?: unknown, startedAt?: number | null },
@@ -162,7 +172,7 @@ import { notifySettled } from "./on-next-settled.js";
  *   todoMirrorPanel: { applyToolResult: (result: unknown) => boolean },
  *   extensionUi: {
  *     handle: (target: RuntimeEventTarget, event: RuntimeEventFrame) => Promise<void> | void,
- *     resolveFromHost?: (id: string) => void,
+ *     resolveFromHost?: (id: string) => boolean,
  *   },
  *   adoptTarget: (target: RuntimeEventTarget) => Promise<void> | void,
  *   sessionStatus?: {
@@ -183,15 +193,6 @@ const WAITING_UI_METHODS = new Set(["select", "confirm", "input", "editor"]);
 function asRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return /** @type {Record<string, unknown>} */ (value);
-}
-
-/** @param {RuntimeEventFrame} event */
-function lensToolPayload(event) {
-  const result = event.result ?? event.data ?? null;
-  if (!event.isError) return result;
-  const record = asRecord(result);
-  if (record) return { ...record, isError: true };
-  return { isError: true, message: typeof result === "string" ? result : "" };
 }
 
 /**
@@ -309,6 +310,10 @@ function toolStepLabel(event, t) {
       .slice(0, 48);
     return say("chat.live.running", "Running {target}", t, command);
   }
+  if (lower === "grep")
+    return say("chat.live.searching", "Searching {target}", t, patternTarget(args));
+  if (lower === "find") return say("chat.live.finding", "Finding {target}", t, patternTarget(args));
+  if (lower === "ls") return say("chat.live.listing", "Listing {target}", t, listTarget(args));
   return say("chat.live.tool", "Using {target}", t, name);
 }
 
@@ -343,6 +348,16 @@ export function createRuntimeEventHandler(ctx) {
       getTarget: () => ctx.getTarget(),
     });
   }
+  // Header stats and the open info tree are snapshots. During a run each is
+  // fetched at most once per 10s, never overlapping itself, then once more at settle.
+  const headerRefresh = createRunThrottle();
+  const infoRefresh = createRunThrottle();
+  const refreshHeaderStats = () => ctx.hydrateHeaderSessionStats?.();
+  const refreshInfoIfOpen = () => {
+    const infoSidebar = ctx.getInfoSidebar?.();
+    if (infoSidebar && !infoSidebar.classList.contains("collapsed"))
+      return ctx.refreshInfoPanel?.();
+  };
   // Pi's assistant message_start arrives once the response opens, so TTFT is measured from
   // turn_start (the model call going out) to the first message_update.
   /** @type {number | null} */
@@ -360,6 +375,9 @@ export function createRuntimeEventHandler(ctx) {
         firstTokenAt = null;
         break;
       case "agent_start":
+        headerRefresh.noteWorking();
+        infoRefresh.noteWorking();
+        ctx.piExit?.hide?.();
         ctx.setLastShownProviderError(null);
         ctx.assistantMessageStream.reset();
         ctx.contextUsage.setWorking(true);
@@ -396,10 +414,25 @@ export function createRuntimeEventHandler(ctx) {
           void ctx.checkAndAdoptForkedSession();
         }
         void refreshSessionTree(ctx);
+        headerRefresh.settle(refreshHeaderStats);
+        infoRefresh.settle(refreshInfoIfOpen);
         break;
       }
       case "agent_end":
+        ctx.showProviderErrorIfNeeded(event);
+        break;
+      case "queue_update":
+        syncSteerImages(/** @type {{ steering?: unknown }} */ (event).steering);
+        break;
+      case "runtime_closed":
+        // The Pi process exited without agent_settled, so the window would stay on Stop.
+        ctx.workbench.live?.hide();
+        ctx.piExit?.show?.(target.sessionId);
         ctx.settleForegroundAgent(event);
+        return;
+      case "auto_retry_start":
+      case "auto_retry_end":
+        // The reducer records the retry. paintLive shows the countdown or the run.
         break;
       case "session_info_changed":
         ctx.getSidebar()?.setSessionName(target.sessionId, event.name);
@@ -427,8 +460,16 @@ export function createRuntimeEventHandler(ctx) {
       case "message_start": {
         const startMessage = event.message;
         if (startMessage && typeof startMessage === "object" && startMessage.role === "user") {
-          ctx.setLastUserElement(ctx.messageRenderer.renderUserMessage(startMessage));
+          const userEl = ctx.messageRenderer.renderUserMessage(startMessage);
+          ctx.setLastUserElement(userEl);
           ctx.upsertActiveSessionFromUserMessage(startMessage);
+          const open = ctx.getStreaming?.()?.element;
+          if (open instanceof HTMLElement) {
+            ctx.liveTurn?.fold?.(open);
+            ctx.setStreaming?.(null, null);
+          }
+          // Work after this message belongs under it, as renderHistory draws it.
+          if (userEl instanceof HTMLElement) ctx.liveTurn?.continueBelow?.(userEl);
         } else if (
           startMessage &&
           typeof startMessage === "object" &&
@@ -456,6 +497,9 @@ export function createRuntimeEventHandler(ctx) {
           if (streaming.element) {
             const durationMs =
               streaming.startedAt != null ? Date.now() - streaming.startedAt : null;
+            // Abort, error, and a normal end all land here. Flush before the
+            // final update so finalize reads the latest tokens, not the last frame.
+            ctx.messageRenderer.flushStreamingMessage?.(streaming.element);
             ctx.messageRenderer.updateStreamingMessage(streaming.element, message.content);
             ctx.messageRenderer.finalizeStreamingMessage(
               streaming.element,
@@ -464,7 +508,7 @@ export function createRuntimeEventHandler(ctx) {
               durationMs,
             );
             ctx.contextUsage.setUsage(message.usage ?? null, ctx.getCurrentModelContextWindow());
-            ctx.hydrateHeaderSessionStats();
+            headerRefresh.request(refreshHeaderStats);
             const stopReason = String(endMessage.stopReason || endMessage.stop_reason || "");
             const toolStep = /tool/i.test(stopReason);
             if (toolStep) ctx.liveTurn?.fold(/** @type {HTMLElement} */ (streaming.element));
@@ -493,20 +537,14 @@ export function createRuntimeEventHandler(ctx) {
             ctx.convNav.notifyNewMessage();
           }
           ctx.showProviderErrorIfNeeded(event);
-          const infoSidebar = ctx.getInfoSidebar();
-          if (infoSidebar && !infoSidebar.classList.contains("collapsed")) {
-            void ctx.refreshInfoPanel();
-          }
+          infoRefresh.request(refreshInfoIfOpen);
         } else if (endMessage && typeof endMessage === "object" && endMessage.role === "user") {
           ctx.workbench.noteUserTurnActions?.(ctx.getLastUserElement(), (command) => {
             ctx.runtime.request({ type: "prompt", message: command }, ctx.getTarget(), {
               idempotencyKey: ctx.randomId(),
             });
           });
-          const infoSidebar = ctx.getInfoSidebar();
-          if (infoSidebar && !infoSidebar.classList.contains("collapsed")) {
-            void ctx.refreshInfoPanel();
-          }
+          infoRefresh.request(refreshInfoIfOpen);
         }
         break;
       }
@@ -538,10 +576,6 @@ export function createRuntimeEventHandler(ctx) {
           break;
         }
         ctx.toolRenderer.finalizeToolCard(event.toolCallId, event.result, event.isError);
-        const lensName = String(event.toolName || event.name || event.tool || "");
-        if (lensName.startsWith("lens_")) {
-          ctx.workbench.noteLensResult(lensName, lensToolPayload(event));
-        }
         if (event.toolName === "todo" && !event.isError) {
           ctx.todoMirrorPanel.applyToolResult(event.result);
         }
@@ -565,10 +599,12 @@ export function createRuntimeEventHandler(ctx) {
         }
         break;
       }
-      case "extension_ui_resolved":
-        ctx.sessionStatus?.setWaiting(false);
-        if (typeof event.id === "string") ctx.extensionUi?.resolveFromHost?.(event.id);
+      case "extension_ui_resolved": {
+        const resolvedForeground =
+          typeof event.id === "string" && ctx.extensionUi?.resolveFromHost?.(event.id) === true;
+        if (resolvedForeground) ctx.sessionStatus?.setWaiting(false);
         break;
+      }
       case "thinking_level_changed":
         applyThinkingLevelChanged(event, (level) => ctx.updateComposerThinking?.(level));
         break;
@@ -601,10 +637,44 @@ export function createRuntimeEventHandler(ctx) {
       }
     }
     if (ctx.sessionStatus?.isWaiting?.()) return;
-    const phase = ctx.metricsOverlay?.phase?.();
-    if (phase && phase !== "idle") {
-      ctx.setStatus("working", phaseLabel(phase));
-      ctx.workbench.live?.show(liveLabel(ctx.sessionRuntime?.getState?.(), phase, t));
-    }
+    paintLive(ctx);
   };
+}
+
+/**
+ * @param {RuntimeEventHandlerCtx} ctx
+ */
+function paintLive(ctx) {
+  const phase = ctx.metricsOverlay?.phase?.();
+  if (phase && phase !== "idle") ctx.setStatus("working", phaseLabel(phase));
+  const live = ctx.workbench?.live;
+  if (!live) return;
+  const status = liveStatus(ctx);
+  if (status?.phase === "retrying") {
+    live.retrying?.(status.retry ?? {});
+    return;
+  }
+  if (status?.running && verifyRunning(status.keys?.["spopi-verify"])) {
+    live.checking?.();
+    return;
+  }
+  if (phase && phase !== "idle") {
+    live.show?.(liveLabel(ctx.sessionRuntime?.getState?.(), phase, t));
+  }
+}
+
+/**
+ * @param {RuntimeEventHandlerCtx} ctx
+ */
+function liveStatus(ctx) {
+  const state = ctx.sessionRuntime?.getState?.();
+  if (!state || typeof state !== "object" || !("status" in state)) return null;
+  const status = /** @type {{
+    phase?: string,
+    running?: boolean,
+    retry?: Record<string, unknown> | null,
+    keys?: Record<string, string>,
+  }} */ (state.status);
+  if (!status || typeof status !== "object") return null;
+  return status;
 }

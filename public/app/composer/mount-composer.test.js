@@ -2,10 +2,31 @@
 // ABOUTME: A held prompt keeps its draft; a slash command still runs without a model.
 
 import { expect, test, vi } from "vitest";
-import { mountComposer } from "./mount-composer.js";
+import { armSteer, disarmSteer, mountComposer } from "./mount-composer.js";
+import {
+  rememberDraftComposer,
+  resetOpenDrafts,
+  restoreOpenDraft,
+  saveOpenDraft,
+} from "./session-drafts.js";
 
-/** @param {{ allowPrompt?: () => boolean, catalog?: Map<string, any>, piCommands?: Record<string, any> }} [options] */
-function makeComposer({ allowPrompt, catalog = new Map(), piCommands } = {}) {
+/**
+ * @param {{
+ *   allowPrompt?: () => boolean,
+ *   catalog?: Map<string, any>,
+ *   piCommands?: Record<string, any>,
+ *   working?: boolean,
+ *   messageRenderer?: { renderSystemMessage: (text: string) => void },
+ * }} [options]
+ */
+function makeComposer({
+  allowPrompt,
+  catalog = new Map(),
+  piCommands,
+  working = false,
+  messageRenderer = { renderSystemMessage() {} },
+} = {}) {
+  disarmSteer();
   const input = document.createElement("textarea");
   const form = document.createElement("form");
   form.append(input);
@@ -17,9 +38,9 @@ function makeComposer({ allowPrompt, catalog = new Map(), piCommands } = {}) {
     composerAutoResize: { sync() {} },
     commandCompatibility: { beginCommand() {} },
     runtime,
-    messageRenderer: { renderSystemMessage() {} },
+    messageRenderer,
     showError: vi.fn(),
-    isWorking: () => false,
+    isWorking: () => working,
     getTarget: () => ({ workspaceId: "w", sessionId: "s" }),
     getCommandCatalog: () => catalog,
     clearPendingFork() {},
@@ -89,10 +110,66 @@ test("a failed built-in keeps the draft", async () => {
   expect(input.value).toBe("/compact");
 });
 
+test("while Pi works, Enter queues and an armed Steer sends one steer", async () => {
+  const { input, runtime, sendComposerInput } = makeComposer({ working: true });
+  input.value = "later";
+  await sendComposerInput({ altKey: false });
+  expect(runtime.request.mock.calls[0][0]).toMatchObject({ type: "follow_up", message: "later" });
+
+  armSteer();
+  expect(input.placeholder).toBe("chat.steerPlaceholder");
+  input.value = "now";
+  await sendComposerInput({ altKey: false });
+  expect(runtime.request.mock.calls[1][0]).toMatchObject({ type: "steer", message: "now" });
+  expect(input.placeholder).toBe("chat.queuePlaceholder");
+
+  input.value = "again";
+  await sendComposerInput({ altKey: true });
+  expect(runtime.request.mock.calls[2][0]).toMatchObject({ type: "steer", message: "again" });
+});
+
+test("an empty blur disarms a one-shot steer", async () => {
+  const { input } = makeComposer({ working: true });
+  armSteer();
+  input.dispatchEvent(new FocusEvent("blur"));
+  expect(input.placeholder).toBe("chat.queuePlaceholder");
+});
+
+test("show_help describes queueing with Enter and steering with Alt+Enter", async () => {
+  const messages = [];
+  const catalog = new Map([
+    ["help", { type: "builtin", action: "show_help", capabilityState: "enabled" }],
+  ]);
+  const { input, sendComposerInput } = makeComposer({
+    catalog,
+    messageRenderer: { renderSystemMessage: (text) => messages.push(text) },
+  });
+  input.value = "/help";
+  await sendComposerInput({ altKey: false });
+  expect(messages[0]).toContain("Alt+Enter steers");
+  expect(messages[0]).toContain("Enter queues");
+});
+
 test("an allowed prompt is sent and the box clears", async () => {
   const { input, runtime, sendComposerInput } = makeComposer({ allowPrompt: () => true });
   input.value = "hello";
   await sendComposerInput({ altKey: false });
   expect(runtime.request.mock.calls[0][0]).toMatchObject({ type: "prompt", message: "hello" });
+  expect(input.value).toBe("");
+});
+
+test("a successful send clears that session's draft", async () => {
+  resetOpenDrafts();
+  const { input, sendComposerInput } = makeComposer({ allowPrompt: () => true });
+  rememberDraftComposer({
+    input,
+    images: { getImages: () => [], setImages() {} },
+    resize: { sync() {} },
+  });
+  input.value = "hello";
+  saveOpenDraft("s");
+  await sendComposerInput({ altKey: false });
+  input.value = "should not come back";
+  restoreOpenDraft("s");
   expect(input.value).toBe("");
 });

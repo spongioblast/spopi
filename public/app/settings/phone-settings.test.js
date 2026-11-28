@@ -81,13 +81,15 @@ describe("phone settings", () => {
     );
     const root = document.createElement("div");
     document.body.append(root);
-    mountPhoneSettings(root, {
+    const page = mountPhoneSettings(root, {
       control: {
         listLocalAddresses: async () => [{ ip: "192.168.80.57", name: "Ethernet", kind: "main" }],
       },
       preferences: { get: async () => null, set: async () => null },
     });
     await settle();
+    expect(root.querySelector(".phone-firewall")?.hidden).toBe(true);
+    await page.refresh();
     const button = /** @type {HTMLButtonElement} */ (root.querySelector(".phone-firewall-btn"));
     expect(button.hidden).toBe(false);
     button.click();
@@ -100,6 +102,44 @@ describe("phone settings", () => {
     expect(root.querySelector(".phone-firewall")?.textContent).toContain(
       "settings.phone.firewallOk",
     );
+  });
+
+  it("asks the firewall only when Phone is shown or refreshed", async () => {
+    const urls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        urls.push(String(url));
+        if (String(url).endsWith("/firewall")) {
+          return json({ supported: true, rule: false, ports: [], blocked: 0 });
+        }
+        if (String(url).endsWith("/status")) return json({ enabled: false, changes: [] });
+        return json({ devices: [] });
+      }),
+    );
+    const root = document.createElement("div");
+    document.body.append(root);
+    const page = mountPhoneSettings(root, {
+      control: { listLocalAddresses: async () => ["192.168.1.20"] },
+      preferences: { get: async () => null, set: async () => null },
+    });
+    await settle();
+    const firewallCalls = () => urls.filter((url) => url.endsWith("/api/phone/firewall"));
+    expect(firewallCalls()).toEqual([]);
+    expect(urls.some((url) => url.endsWith("/status"))).toBe(true);
+    expect(root.querySelector(".phone-firewall")?.hidden).toBe(true);
+    await page.refresh();
+    expect(firewallCalls()).toEqual(["/api/phone/firewall"]);
+    expect(root.querySelector(".phone-firewall-btn")?.hidden).toBe(false);
+    document.dispatchEvent(new CustomEvent("spopi-host-reconnected"));
+    await settle();
+    await settle();
+    expect(firewallCalls()).toEqual(["/api/phone/firewall"]);
+    root.classList.add("active");
+    document.dispatchEvent(new CustomEvent("spopi-host-reconnected"));
+    await settle();
+    await settle();
+    expect(firewallCalls()).toEqual(["/api/phone/firewall", "/api/phone/firewall"]);
   });
 
   it("shows the fallback address and the empty-interface note", async () => {

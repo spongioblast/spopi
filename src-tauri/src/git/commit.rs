@@ -1,15 +1,16 @@
 // ABOUTME: Stages, commits, and pushes through the per-workspace write lock.
-// ABOUTME: Status snapshots and history reads stay in their own modules.
+// ABOUTME: Each write is checked against a fresh git status before git runs.
 
 use super::*;
+
+fn nonempty(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.is_empty())
+}
 
 impl GitService {
     pub fn write(
         &self,
-        snapshot_id: &str,
-        owner: &str,
         root: &Path,
-        generation: u64,
         entries: &[GitPathIdentity],
         operation: &str,
     ) -> Result<(), String> {
@@ -25,23 +26,14 @@ impl GitService {
             Err(TryLockError::WouldBlock) => return Err("busy".into()),
             Err(TryLockError::Poisoned(_)) => return Err("write slot unavailable".into()),
         };
-        let snapshot = self.snapshot_for(snapshot_id, owner, root, generation)?;
-        let fresh = parse_porcelain_v2_z(&git(root, &["status", "--porcelain=v2", "-z"])?).entries;
+        let fresh = status_entries(root)?;
         for entry in entries {
-            let old = snapshot
-                .entries
-                .iter()
-                .find(|item| {
-                    BASE64.decode(&item.path_bytes_base64).ok().as_deref()
-                        == Some(entry.path_bytes.as_slice())
-                })
-                .ok_or("stale path")?;
+            if entry.path_bytes.starts_with(b":(") {
+                return Err("stale path".into());
+            }
             let current = fresh
                 .iter()
-                .find(|item| {
-                    BASE64.decode(&item.path_bytes_base64).ok().as_deref()
-                        == Some(entry.path_bytes.as_slice())
-                })
+                .find(|item| entry_has_path(item, &entry.path_bytes))
                 .ok_or("stale path")?;
             let allowed = matches!(
                 (operation, entry.group.as_str()),
@@ -49,31 +41,20 @@ impl GitService {
                     | ("unstage", "staged")
                     | ("discard", "changes" | "untracked")
             );
+            // Editing a conflicted file can turn the live porcelain record
+            // into an ordinary modified record before the user clicks Stage.
+            // Accept that transition when the row the window drew was unmerged.
             let conflict_resolution_stage = operation == "stage"
                 && entry.group == "conflicted"
-                && self.belongs_to_group(old, "conflicted")
-                // Editing a conflicted file can turn the live porcelain record
-                // into an ordinary modified record before the user clicks
-                // Stage. Accept that transition, but never accept an
-                // untracked/ignored replacement for the old conflicted path.
-                && matches!(current.entry_kind.as_str(), "unmerged" | "ordinary")
-                && !matches!(current.entry_kind.as_str(), "untracked" | "ignored");
+                && entry.entry_kind == "unmerged"
+                && matches!(current.entry_kind.as_str(), "unmerged" | "ordinary");
             if !allowed
-                || !self.belongs_to_group(old, &entry.group)
-                || (!conflict_resolution_stage && !self.belongs_to_group(current, &entry.group))
-                || (!conflict_resolution_stage && old.xy != current.xy)
-                || (!conflict_resolution_stage && old.entry_kind != current.entry_kind)
-                || (!conflict_resolution_stage && old.submodule != current.submodule)
-                || old
-                    .original_path_bytes_base64
-                    .as_deref()
-                    .and_then(|v| BASE64.decode(v).ok())
-                    != entry.original_path_bytes
-                || current
-                    .original_path_bytes_base64
-                    .as_deref()
-                    .and_then(|v| BASE64.decode(v).ok())
-                    != entry.original_path_bytes
+                || entry_original_bytes(current) != entry.original_path_bytes
+                || (!conflict_resolution_stage
+                    && (!self.belongs_to_group(current, &entry.group)
+                        || entry.xy != current.xy
+                        || entry.entry_kind != current.entry_kind
+                        || entry.submodule != current.submodule))
             {
                 return Err("stale path".into());
             }
@@ -90,23 +71,20 @@ impl GitService {
                     OsString::from("--"),
                 ];
                 for entry in &tracked {
+                    // A staged rename's old path is not in the index, so
+                    // `checkout --` would fail the whole command. Unstage and
+                    // stage still pass both paths below (`git add -A` needs them).
                     args.push(path_arg(&entry.path_bytes));
-                    if let Some(original) = &entry.original_path_bytes {
-                        args.push(path_arg(original));
-                    }
                 }
                 let _ = git_os(root, &args)?;
             }
             for entry in entries.iter().filter(|entry| entry.group == "untracked") {
-                let old = snapshot
-                    .entries
+                let current = fresh
                     .iter()
-                    .find(|item| {
-                        BASE64.decode(&item.path_bytes_base64).ok().as_deref()
-                            == Some(entry.path_bytes.as_slice())
-                    })
+                    .find(|item| entry_has_path(item, &entry.path_bytes))
                     .ok_or("stale path")?;
-                let is_dir = old.display_path.ends_with('/') || entry.path_bytes.ends_with(b"/");
+                let is_dir =
+                    current.display_path.ends_with('/') || entry.path_bytes.ends_with(b"/");
                 let mut args = vec![
                     OsString::from("--literal-pathspecs"),
                     OsString::from("clean"),
@@ -217,146 +195,73 @@ impl GitService {
             Err(output)
         }
     }
-    /// Synchronous pre-commit validation. Returns `confirmationRequired:<token>`
-    /// when a partial-stage file needs explicit user confirmation; otherwise
-    /// returns `Ok(())` and the caller may spawn the detached commit.
-    // Snapshot identity, message, and confirmation stay positional until git/ is regrouped.
-    #[allow(clippy::too_many_arguments)]
+    /// Checks the message, the expected HEAD and index tree, and a partly staged file.
+    /// A tree or HEAD difference is `staged changed`. A partly staged file without
+    /// `confirm_partial` is `confirmation required`; the same expected ids bind the retry.
     pub fn prepare_commit(
         &self,
-        snapshot_id: &str,
-        owner: &str,
         root: &Path,
-        generation: u64,
         message: &str,
-        confirmation_token: Option<&str>,
-        amend: bool,
+        expected_head: Option<&str>,
+        expected_tree: Option<&str>,
+        confirm_partial: bool,
     ) -> Result<(), String> {
         if message.trim().is_empty() || message.len() > 64 * 1024 {
             return Err("invalid commit message".into());
         }
         assert_workspace_root(root)?;
-        let snapshot = self.snapshot_for(snapshot_id, owner, root, generation)?;
-        let current_head = git(root, &["rev-parse", "--verify", "HEAD"])
-            .ok()
-            .map(|v| display_path(&v).trim().to_owned());
-        let current_tree = git(root, &["write-tree"])
-            .ok()
-            .map(|v| display_path(&v).trim().to_owned());
-        if current_head != snapshot.head_oid || current_tree != snapshot.index_tree_oid {
-            return Err("stale snapshot".into());
-        }
-        let partial = snapshot.entries.iter().any(|entry| {
-            entry
-                .xy
-                .as_deref()
-                .is_some_and(|xy| xy.as_bytes().first().is_some_and(|v| *v != b'.'))
-                && entry
-                    .xy
-                    .as_deref()
-                    .is_some_and(|xy| xy.as_bytes().get(1).is_some_and(|v| *v != b'.'))
-        });
-        if partial {
-            let mut store = recover_lock(&self.snapshots);
-            let record = store.get_mut(snapshot_id).ok_or("stale snapshot")?;
-            record.amend = amend;
-            if confirmation_token.is_none() {
-                let token = Uuid::new_v4().simple().to_string();
-                record.partial_stage_token = Some(token.clone());
-                record.partial_stage_token_created = Some(Instant::now());
-                return Err(format!("confirmationRequired:{token}"));
-            }
-            if record.partial_stage_token.as_deref() != confirmation_token
-                || record
-                    .partial_stage_token_created
-                    .is_none_or(|created| created.elapsed() > Duration::from_secs(60))
-            {
-                return Err("invalid confirmation token".into());
-            }
-            record.partial_stage_token = None;
-            record.partial_stage_token_created = None;
-        }
+        let current_head = git_line(root, &["rev-parse", "--verify", "HEAD"]);
+        let current_tree = git_line(root, &["write-tree"]);
+        if current_head.as_deref() != nonempty(expected_head)
+            || current_tree.as_deref() != nonempty(expected_tree)
         {
-            let mut store = recover_lock(&self.snapshots);
-            if let Some(record) = store.get_mut(snapshot_id) {
-                record.amend = amend;
-            }
+            return Err("staged changed".into());
+        }
+        if !confirm_partial && status_entries(root)?.iter().any(partly_staged) {
+            return Err("confirmation required".into());
         }
         Ok(())
     }
 
     /// Spawn a detached, host-owned commit. Once spawned the commit is not
-    /// cancelled by client disconnect or workspace transition: the host runs
-    /// it to completion under a 5-minute hard deadline, records initial HEAD
-    /// for reconciliation, and notifies the caller with the result frame.
+    /// cancelled by client disconnect: the host runs it to completion under a
+    /// 5-minute hard deadline, records initial HEAD for reconciliation, and
+    /// notifies the caller with the result frame.
     #[allow(clippy::too_many_arguments)]
     pub fn commit_detached(
         &self,
-        snapshot_id: String,
-        owner: String,
         root: PathBuf,
-        generation: u64,
         request_id: String,
         message: String,
+        amend: bool,
+        expected_head: Option<String>,
+        expected_tree: Option<String>,
         notify: Option<Box<dyn FnOnce(String) + Send>>,
     ) {
-        // Capture the authorized snapshot before the detached task can wait
-        // for the per-workspace write slot. A workspace transition is allowed
-        // to clear interactive snapshots after spawn, but must not turn this
-        // host-owned commit into a stale request while it is queued.
-        let captured_snapshot = self
-            .snapshot_for(&snapshot_id, &owner, &root, generation)
-            .ok();
-        let snapshots = self.snapshots.clone();
+        let expected_head = expected_head.filter(|value| !value.is_empty());
+        let expected_tree = expected_tree.filter(|value| !value.is_empty());
         let write_slot = self.lock_for_write(&root);
         thread::spawn(move || {
             let _slot = recover_lock(&write_slot);
-            // Re-validate HEAD/index against the snapshot captured at spawn
-            // while holding the write slot. A concurrent index mutation is
-            // rejected, but transition cleanup cannot revoke this job's
-            // already-authorized snapshot.
-            let snapshot = match captured_snapshot {
-                Some(record) => record,
-                None => {
-                    let frame = record_outcome(
-                        &request_id,
-                        generation,
-                        "failed",
-                        None,
-                        false,
-                        Some("stale snapshot".into()),
-                    );
-                    if let Some(notify) = notify {
-                        notify(frame);
-                    }
-                    return;
-                }
-            };
-            let current_head = git(&root, &["rev-parse", "--verify", "HEAD"])
-                .ok()
-                .map(|v| display_path(&v).trim().to_owned());
-            let current_tree = git(&root, &["write-tree"])
-                .ok()
-                .map(|v| display_path(&v).trim().to_owned());
-            if current_head != snapshot.head_oid || current_tree != snapshot.index_tree_oid {
+            // Re-check HEAD and the index tree under the write slot. The
+            // expected values traveled with the job, so waiting cannot drop them.
+            let current_head = git_line(&root, &["rev-parse", "--verify", "HEAD"]);
+            let current_tree = git_line(&root, &["write-tree"]);
+            if current_head.as_deref() != expected_head.as_deref()
+                || current_tree.as_deref() != expected_tree.as_deref()
+            {
                 let frame = record_outcome(
                     &request_id,
-                    generation,
                     "failed",
                     None,
                     false,
-                    Some("stale snapshot".into()),
+                    Some("staged changed".into()),
                 );
                 if let Some(notify) = notify {
                     notify(frame);
                 }
-                recover_lock(&snapshots).remove(&snapshot_id);
                 return;
             }
-            // Copy the expected tree into the detached job before executing
-            // Git. Workspace transition cleanup may remove authorization
-            // snapshots while this host-owned commit is still running.
-            let expected_tree = snapshot.index_tree_oid.clone();
             let initial_head = current_head;
             let temp = match tempfile::Builder::new()
                 .prefix("spopi-git-message-")
@@ -364,37 +269,23 @@ impl GitService {
             {
                 Ok(temp) => temp,
                 Err(error) => {
-                    let frame = record_outcome(
-                        &request_id,
-                        generation,
-                        "failed",
-                        None,
-                        false,
-                        Some(error.to_string()),
-                    );
+                    let frame =
+                        record_outcome(&request_id, "failed", None, false, Some(error.to_string()));
                     if let Some(notify) = notify {
                         notify(frame);
                     }
-                    recover_lock(&snapshots).remove(&snapshot_id);
                     return;
                 }
             };
             if let Err(error) = fs::write(temp.path(), message.as_bytes()) {
-                let frame = record_outcome(
-                    &request_id,
-                    generation,
-                    "failed",
-                    None,
-                    false,
-                    Some(error.to_string()),
-                );
+                let frame =
+                    record_outcome(&request_id, "failed", None, false, Some(error.to_string()));
                 if let Some(notify) = notify {
                     notify(frame);
                 }
-                recover_lock(&snapshots).remove(&snapshot_id);
                 return;
             }
-            let args = if snapshot.amend {
+            let args = if amend {
                 vec![
                     OsString::from("commit"),
                     OsString::from("--amend"),
@@ -429,12 +320,8 @@ impl GitService {
             // Reconciliation: compare initial and current HEAD to classify
             // succeeded / failed / outcomeUnknown. Unborn repos go from
             // None -> Some(oid) on first commit.
-            let current_head = git(&root, &["rev-parse", "--verify", "HEAD"])
-                .ok()
-                .map(|v| display_path(&v).trim().to_owned());
-            let actual_tree = git(&root, &["rev-parse", "HEAD^{tree}"])
-                .ok()
-                .map(|v| display_path(&v).trim().to_owned());
+            let current_head = git_line(&root, &["rev-parse", "--verify", "HEAD"]);
+            let actual_tree = git_line(&root, &["rev-parse", "HEAD^{tree}"]);
             let hook_changed_tree = actual_tree.is_some() && actual_tree != expected_tree;
             // Success means HEAD changed (including None -> Some for unborn).
             // Failure means HEAD stayed the same. outcomeUnknown covers timeout
@@ -468,18 +355,10 @@ impl GitService {
                         },
                     )
                 };
-            let frame = record_outcome(
-                &request_id,
-                generation,
-                status,
-                commit_oid,
-                hook_changed_tree,
-                error,
-            );
+            let frame = record_outcome(&request_id, status, commit_oid, hook_changed_tree, error);
             if let Some(notify) = notify {
                 notify(frame);
             }
-            recover_lock(&snapshots).remove(&snapshot_id);
         });
     }
 }

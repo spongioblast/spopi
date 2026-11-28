@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n, setLocale } from "../i18n/i18n.js";
-import { mountProjectHeader } from "./project-header.js";
+import { mountProjectHeader, refreshProjectHeader } from "./project-header.js";
 
 const enMessages = JSON.parse(readFileSync(join(process.cwd(), "public/locales/en.json"), "utf8"));
 
@@ -183,5 +183,20 @@ describe("project header", () => {
     const toggle = document.getElementById("file-sidebar-toggle");
     expect(toggle.title).toBe("Files");
     expect(toggle.getAttribute("aria-label")).toBe("Toggle file browser");
+  });
+
+  it("refreshProjectHeader repeats the latest probe", async () => {
+    mountBaseHeader();
+    const data = {
+      workspaceInfo: vi
+        .fn()
+        .mockResolvedValueOnce({ info: { path: "/proj", gitBranch: "main" } })
+        .mockResolvedValueOnce({ info: { path: "/proj", gitBranch: "feature" } }),
+    };
+    await mountProjectHeader({ data, workspaceId: "w" });
+    expect(document.getElementById("git-branch-indicator").textContent).toBe("main");
+    await refreshProjectHeader();
+    expect(data.workspaceInfo).toHaveBeenCalledTimes(2);
+    expect(document.getElementById("git-branch-indicator").textContent).toBe("feature");
   });
 });

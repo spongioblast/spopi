@@ -56,8 +56,13 @@ impl MetadataStore {
         for row in rows {
             let (key, raw): (String, String) =
                 row.map_err(|error| format!("Cannot list preferences: {error}"))?;
-            let value = serde_json::from_str(&raw)
-                .map_err(|error| format!("Invalid stored preference: {error}"))?;
+            let value = match serde_json::from_str(&raw) {
+                Ok(value) => value,
+                Err(error) => {
+                    log::warn!("[spopi-host] skipping preference {key} with invalid JSON: {error}");
+                    continue;
+                }
+            };
             out.push((key, value));
         }
         Ok(out)
@@ -121,6 +126,25 @@ mod tests {
             ]
         );
 
+        let _ = fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn preference_list_skips_a_row_with_invalid_json() {
+        let temp = temp_dir();
+        let mut store = MetadataStore::open(&temp.join("spopi.sqlite3")).unwrap();
+        store
+            .preference_set("ui.ok", &serde_json::json!("yes"))
+            .unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO preferences (key, value_json) VALUES (?1, ?2)",
+                rusqlite::params!["ui.bad", "{"],
+            )
+            .unwrap();
+        let listed = store.preference_list("ui.").unwrap();
+        assert_eq!(listed, vec![("ui.ok".into(), serde_json::json!("yes"))]);
         let _ = fs::remove_dir_all(temp);
     }
 }

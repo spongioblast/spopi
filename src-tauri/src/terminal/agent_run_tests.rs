@@ -59,7 +59,6 @@ fn the_tail_keeps_the_newest_bytes_and_says_when_it_dropped_some() {
         tail: VecDeque::new(),
         tail_dropped: false,
         stopped: false,
-        cursor_answered: false,
     };
     run.push(&vec![b'a'; AGENT_TAIL_BYTES]);
     assert!(!run.tail_dropped);

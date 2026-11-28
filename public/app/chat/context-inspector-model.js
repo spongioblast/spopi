@@ -1,4 +1,4 @@
-// ABOUTME: Buckets messages the way pi-context-view walks them for the context inspector tab.
+// ABOUTME: Buckets messages for the context inspector tab.
 // ABOUTME: Token counts come only from the messages; a bucket with an uncounted item is unknown.
 
 /**

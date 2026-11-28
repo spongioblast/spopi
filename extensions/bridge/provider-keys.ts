@@ -3,6 +3,7 @@
 
 import * as fs from "node:fs";
 import { checkProviderAccess, KEYLESS_API_KEY } from "../custom-provider-probe";
+import { readJsonFile } from "./json-file";
 import {
   configTools,
   protocolFromModelApi,
@@ -32,7 +33,7 @@ const PROVIDER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 function readModels(): ModelsDocument {
   if (!fs.existsSync(modelsConfigPath())) return { providers: {} };
-  const parsed = JSON.parse(fs.readFileSync(modelsConfigPath(), "utf8"));
+  const parsed = readJsonFile(modelsConfigPath());
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("models.json must be a JSON object");
   }

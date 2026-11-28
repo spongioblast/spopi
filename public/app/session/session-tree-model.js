@@ -49,6 +49,10 @@ function textOf(value) {
  */
 
 /**
+ * Depth-first, parents before children. Depth grows only where a node forks, so a linear chat stays
+ * flat. A loop rather than recursion: a long chat nests one level per entry, deeper than the
+ * WebView call stack.
+ *
  * @param {unknown} node
  * @param {string | null} [parentId]
  * @param {number} [depth]
@@ -58,40 +62,51 @@ function textOf(value) {
  */
 export function flattenTree(node, parentId = null, depth = 0, acc = [], leafId = null) {
   if (!node || typeof node !== "object") return acc;
-  const record = /** @type {TreeInput} */ (node);
-  if (Array.isArray(record.tree)) {
-    const current = typeof record.leafId === "string" ? record.leafId : leafId;
-    for (const child of record.tree) flattenTree(child, null, 0, acc, current);
+  const root = /** @type {TreeInput} */ (node);
+  if (Array.isArray(root.tree)) {
+    const current = typeof root.leafId === "string" ? root.leafId : leafId;
+    for (const child of root.tree) flattenTree(child, null, 0, acc, current);
     return acc;
   }
-  const entry =
-    record.entry && typeof record.entry === "object"
-      ? /** @type {NonNullable<TreeInput["entry"]>} */ (record.entry)
-      : null;
-  const id = entry?.id || record.id || record.entryId || record.hash || `node-${acc.length}`;
-  const role = entry?.message?.role || entry?.role || record.role || "";
-  const text = textOf(entry?.message?.content) || record.summary || "";
-  const label =
-    (typeof record.label === "string" && record.label) ||
-    entry?.summary ||
-    record.summary ||
-    text ||
-    record.id ||
-    id;
-  acc.push({
-    id,
-    parentId,
-    depth,
-    label,
-    branch: record.branch || record.branchId || null,
-    type: entry?.type || record.type || (role === "user" ? "user" : "assistant"),
-    children: Array.isArray(record.children) ? record.children.length : 0,
-    role,
-    text,
-    leaf: Boolean(leafId && id === leafId),
-  });
-  for (const child of record.children || []) {
-    flattenTree(child, id, depth + 1, acc, leafId);
+  /** @type {Array<{ node: unknown, parentId: string | null, depth: number }>} */
+  const stack = [{ node, parentId, depth }];
+  while (stack.length) {
+    const next = /** @type {{ node: unknown, parentId: string | null, depth: number }} */ (
+      stack.pop()
+    );
+    if (!next.node || typeof next.node !== "object") continue;
+    const record = /** @type {TreeInput} */ (next.node);
+    const entry =
+      record.entry && typeof record.entry === "object"
+        ? /** @type {NonNullable<TreeInput["entry"]>} */ (record.entry)
+        : null;
+    const id = entry?.id || record.id || record.entryId || record.hash || `node-${acc.length}`;
+    const role = entry?.message?.role || entry?.role || record.role || "";
+    const text = textOf(entry?.message?.content) || record.summary || "";
+    const label =
+      (typeof record.label === "string" && record.label) ||
+      entry?.summary ||
+      record.summary ||
+      text ||
+      record.id ||
+      id;
+    const children = Array.isArray(record.children) ? record.children : [];
+    acc.push({
+      id,
+      parentId: next.parentId,
+      depth: next.depth,
+      label,
+      branch: record.branch || record.branchId || null,
+      type: entry?.type || record.type || (role === "user" ? "user" : "assistant"),
+      children: children.length,
+      role,
+      text,
+      leaf: Boolean(leafId && id === leafId),
+    });
+    const childDepth = children.length > 1 ? next.depth + 1 : next.depth;
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ node: children[index], parentId: id, depth: childDepth });
+    }
   }
   return acc;
 }

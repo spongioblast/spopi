@@ -2,7 +2,7 @@
 // ABOUTME: Loading, drawing, search, menus, rename, and archive live in session-sidebar-*.js mixins.
 
 import { t } from "../i18n/i18n.js";
-import { uiStore } from "../storage/ui-store.js";
+import { isUiStoreHydrated, onUiStoreChange, uiStore } from "../storage/ui-store.js";
 import { closeContextMenu } from "../ui/context-menu.js";
 import { createPinnedItemsStore, startPinnedItemsSync } from "./pinned-items.js";
 import { sidebarArchive } from "./session-sidebar-archive.js";
@@ -210,6 +210,11 @@ export class SessionSidebar {
     this.unread = new Set(readArray(STORAGE.unread));
     /** @type {Set<string>} */
     this.streaming = new Set();
+    /** @type {Set<string>} */
+    this.needsInput = new Set();
+    /** Session ids opened in this window that the host has not saved yet. */
+    /** @type {Set<string>} */
+    this.openUnsaved = new Set();
 
     this.searchQuery = "";
     /** @type {object[] | null} */
@@ -226,6 +231,14 @@ export class SessionSidebar {
     this.pinnedStore = createPinnedItemsStore();
     this._unsubscribePinned = this.pinnedStore.subscribe(() => this.render());
     this._stopPinnedSync = startPinnedItemsSync({});
+    this._prefsMerged = false;
+    // Another window's session lists land in the cache; re-read them. Recent
+    // order stays local so a remote list cannot reshuffle this window.
+    this._unsubscribeUiStore = onUiStoreChange((key) => {
+      if (typeof key !== "string" || !key.startsWith("ui.sessions.")) return;
+      if (key === STORAGE.recent) return;
+      this.reloadUiPrefs();
+    });
 
     this._onDocumentClick = () => this.closeContextMenu();
     document.addEventListener("click", this._onDocumentClick);
@@ -233,13 +246,39 @@ export class SessionSidebar {
 
   /** Re-read ui.* values after the preference cache loads. */
   reloadUiPrefs() {
+    if (!isUiStoreHydrated()) {
+      this.pinnedStore?.refresh?.();
+      this.render();
+      return;
+    }
+    const storedRecent = readArray(STORAGE.recent).slice(0, MAX_RECENT_SESSIONS);
+    const storedUnread = readArray(STORAGE.unread);
+    // The first reload after boot merges ids collected before the list arrived:
+    // the open chat to the front of recent, and unread ids noticed on the list.
+    if (!this._prefsMerged) {
+      const active = this.activeSessionId;
+      const recent = active
+        ? [active, ...storedRecent.filter((id) => id !== active)].slice(0, MAX_RECENT_SESSIONS)
+        : storedRecent;
+      const unread = new Set([...storedUnread, ...this.unread]);
+      if (active) unread.delete(active);
+      this.recent = recent;
+      this.unread = unread;
+      const unreadList = [...unread];
+      if (JSON.stringify(recent) !== JSON.stringify(storedRecent)) saveJson(STORAGE.recent, recent);
+      if (JSON.stringify(unreadList) !== JSON.stringify(storedUnread)) {
+        saveJson(STORAGE.unread, unreadList);
+      }
+      this._prefsMerged = true;
+    } else {
+      this.recent = storedRecent;
+      this.unread = new Set(storedUnread);
+    }
     this.favourites = readArray(STORAGE.favourites);
     this.archived = readArray(STORAGE.archived);
     this.archivedOpen = /** @type {Record<string, boolean>} */ (readObject(STORAGE.archivedOpen));
     this.projectsCollapsed = readObject(STORAGE.projectsCollapsed);
-    this.recent = readArray(STORAGE.recent).slice(0, MAX_RECENT_SESSIONS);
     this.recentCollapsed = uiStore.getItem(STORAGE.recentCollapsed) !== "false";
-    this.unread = new Set(readArray(STORAGE.unread));
     this.pinnedStore?.refresh?.();
     this.render();
   }
@@ -283,6 +322,9 @@ export class SessionSidebar {
     );
     if (JSON.stringify(next) === JSON.stringify(this.recent)) return;
     this.recent = next;
+    // A boot setActive runs before the saved list is loaded. Keep it in memory
+    // and let the first reload merge it onto the stored ids.
+    if (!isUiStoreHydrated()) return;
     saveJson(STORAGE.recent, this.recent);
   }
 
@@ -307,14 +349,27 @@ export class SessionSidebar {
     return this._loadCommitted > 0 && !this.sessions.some((session) => session?.id === id);
   }
 
+  /**
+   * Keep a new chat in the list after you leave it, until the host has a file for it.
+   * @param {string | null | undefined} id
+   */
+  rememberUnsaved(id) {
+    if (typeof id !== "string" || !id) return;
+    if (this.isUnsavedSession(id)) this.openUnsaved.add(id);
+    else this.openUnsaved.delete(id);
+  }
+
   /** @param {string | null | undefined} sessionId */
   setActive(sessionId) {
+    this.rememberUnsaved(this.activeSessionId);
     const redraw = this.isUnsavedSession(this.activeSessionId) || this.isUnsavedSession(sessionId);
     this.activeSessionId = sessionId ?? null;
+    this.rememberUnsaved(sessionId);
     if (sessionId && this.unread.has(sessionId)) {
       this.unread.delete(sessionId);
-      saveJson(STORAGE.unread, [...this.unread]);
+      if (isUiStoreHydrated()) saveJson(STORAGE.unread, [...this.unread]);
     }
+    if (sessionId) this.needsInput.delete(sessionId);
     this.#recordRecent(sessionId);
     if (redraw) {
       this.render();
@@ -326,25 +381,37 @@ export class SessionSidebar {
       el.classList.toggle("active", isActive);
       el.tabIndex = isActive ? 0 : -1;
       if (isActive) {
-        el.classList.remove("unread");
+        el.classList.remove("unread", "needs-input");
         el.setAttribute("aria-current", "true");
       } else {
         el.removeAttribute("aria-current");
       }
     });
+    if (sessionId) this.#applyStatus(sessionId);
+  }
+
+  /**
+   * A background prompt outranks streaming and unread on the row.
+   * @param {string} id
+   */
+  statusLabel(id) {
+    if (this.needsInput.has(id)) return t("sidebar.needsInput");
+    if (this.streaming.has(id)) return t("sidebar.statusStreaming");
+    if (this.unread.has(id)) return t("sidebar.statusUnread");
+    return "";
   }
   /** @param {string | null | undefined} id */
   markUnread(id) {
     if (!id || id === this.activeSessionId || this.unread.has(id)) return;
     this.unread.add(id);
-    saveJson(STORAGE.unread, [...this.unread]);
+    if (isUiStoreHydrated()) saveJson(STORAGE.unread, [...this.unread]);
     this.#applyStatus(id);
   }
   /** @param {string | null | undefined} id */
   markRead(id) {
     if (!id || !this.unread.has(id)) return;
     this.unread.delete(id);
-    saveJson(STORAGE.unread, [...this.unread]);
+    if (isUiStoreHydrated()) saveJson(STORAGE.unread, [...this.unread]);
     this.#applyStatus(id);
   }
   /**
@@ -356,6 +423,40 @@ export class SessionSidebar {
     const had = this.streaming.has(id);
     if (streaming && !had) this.streaming.add(id);
     else if (!streaming && had) this.streaming.delete(id);
+    else return;
+    this.#applyStatus(id);
+  }
+  /**
+   * The temporary id and Pi's id are one chat. Keep its waiting mark on the row
+   * the list actually draws.
+   * @param {string} fromId
+   * @param {string} toId
+   */
+  rekeyStatus(fromId, toId) {
+    if (!fromId || !toId || fromId === toId) return;
+    for (const set of [this.needsInput, this.streaming, this.unread]) {
+      if (!set.has(fromId)) continue;
+      set.delete(fromId);
+      set.add(toId);
+    }
+    if (this.openUnsaved.has(fromId)) {
+      this.openUnsaved.delete(fromId);
+      this.openUnsaved.add(toId);
+    }
+    if (this.activeSessionId === fromId) this.activeSessionId = toId;
+    this.#applyStatus(fromId);
+    this.#applyStatus(toId);
+  }
+
+  /**
+   * @param {string | null | undefined} id
+   * @param {boolean} on
+   */
+  setNeedsInput(id, on) {
+    if (!id) return;
+    const had = this.needsInput.has(id);
+    if (on && !had) this.needsInput.add(id);
+    else if (!on && had) this.needsInput.delete(id);
     else return;
     this.#applyStatus(id);
   }
@@ -375,7 +476,30 @@ export class SessionSidebar {
         el.classList.toggle("unread", this.unread.has(id));
         el.classList.toggle("streaming", this.streaming.has(id));
         el.classList.toggle("mirror-live", this.streaming.has(id));
+        el.classList.toggle("needs-input", this.needsInput.has(id));
+        this.#syncStatusCue(el, id);
       });
+  }
+
+  /**
+   * @param {Element} el
+   * @param {string} id
+   */
+  #syncStatusCue(el, id) {
+    const label = this.statusLabel(id);
+    const cue = el.querySelector(":scope > .sr-only");
+    if (!label) {
+      cue?.remove();
+      return;
+    }
+    if (cue) {
+      cue.textContent = label;
+      return;
+    }
+    const next = document.createElement("span");
+    next.className = "sr-only";
+    next.textContent = label;
+    el.prepend(next);
   }
 
   closeContextMenu() {
@@ -479,6 +603,11 @@ export class SessionSidebar {
   /** Stops the Pin subscription and sync so a replaced sidebar leaves no listeners. */
   destroy() {
     document.removeEventListener("click", this._onDocumentClick);
+    try {
+      this._unsubscribeUiStore?.();
+    } catch (error) {
+      console.error("[Sidebar] Preference unsubscribe failed:", error);
+    }
     try {
       this._unsubscribePinned?.();
     } catch (error) {

@@ -14,10 +14,13 @@ import {
   openReview,
   openTurnReview,
   paintReview,
+  resetReview,
   reviewListElement,
   reviewPaneElement,
+  reviewTurnSettled,
   setReviewCommands,
   setReviewDrafts,
+  setReviewGit,
   setReviewPackageSend,
   setReviewSend,
   setReviewSources,
@@ -50,6 +53,7 @@ mountReviewPane();
 
 describe("review pane", () => {
   beforeEach(() => {
+    resetReview();
     document.body.replaceChildren();
     const sidebar = document.createElement("div");
     sidebar.id = "sidebar";
@@ -58,6 +62,7 @@ describe("review pane", () => {
     const center = document.createElement("div");
     document.body.append(sidebar, reviewSidebar, center);
     setReviewSources(null);
+    setReviewGit(null);
     setReviewSend(null);
     setReviewDrafts(null);
     setReviewPackageSend(null);
@@ -331,6 +336,32 @@ describe("review pane", () => {
     expect(reviewPaneElement()?.textContent).not.toContain("review.noBaseline");
   });
 
+  it("walks earlier user messages when a steered turn is gone and titles the whole run", async () => {
+    const load = vi.fn(async (/** @type {string} */ key) => {
+      if (key === "turn:u1") {
+        return {
+          files: [{ path: "app.js", status: "M", before: "a\n", after: "b\n" }],
+          turn: { userEntryId: "u1", latest: true },
+          label: "Turn 1",
+        };
+      }
+      return { unavailable: "turnGone", files: [] };
+    });
+    setReviewSources({ load });
+    openTurnReview({
+      files: [{ path: "app.js" }],
+      userEntryId: "steer",
+      number: 4,
+      fallbackEntryIds: ["mid", "u1", "older"],
+    });
+    await vi.waitFor(() =>
+      expect(reviewPaneElement()?.querySelector(".review-view-title")?.textContent).toBe(
+        "review.label.turnWhole",
+      ),
+    );
+    expect(load.mock.calls.map((call) => call[0])).toEqual(["turn:steer", "turn:mid", "turn:u1"]);
+  });
+
   it("loads the clicked turn's files by its entry id", async () => {
     const load = vi.fn(async () => ({
       files: [{ path: "app.js", status: "A", before: "", after: "const x = 1;\n" }],
@@ -374,6 +405,169 @@ describe("review pane", () => {
     expect(reviewPaneElement()?.querySelector(".review-file")?.textContent).toContain("a.js");
   });
 
+  it("forgets the previous chat's files and loads again on the next open", async () => {
+    const load = vi.fn(async (/** @type {string} */ key) => ({
+      files: [{ path: `from-${key}.js`, before: "a\n", after: "b\n" }],
+      turn: { latest: true },
+    }));
+    setReviewSources({ load });
+    openTurnReview({ files: [{ path: "a.js" }], userEntryId: "chat-a" });
+    await vi.waitFor(() =>
+      expect(reviewPaneElement()?.textContent).toContain("from-turn:chat-a.js"),
+    );
+    expect(leadTab("review")).not.toBeNull();
+    const hidden = vi.fn();
+    document.addEventListener("spopi-review-hidden", hidden);
+    resetReview();
+    document.removeEventListener("spopi-review-hidden", hidden);
+    expect(hidden).toHaveBeenCalled();
+    expect(centerReviewOpen()).toBe(false);
+    expect(leadTab("review")).toBeNull();
+    expect(reviewListElement()?.classList.contains("hidden")).toBe(true);
+    showPiReview();
+    expect(reviewPaneElement()?.textContent).not.toContain("from-turn:chat-a.js");
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("turn", { extraPaths: [] }));
+    expect(reviewPaneElement()?.textContent).toContain("from-turn.js");
+  });
+
+  it("drops a load that finishes after the chat switch", async () => {
+    /** @type {(value: { files: { path: string, before: string, after: string }[], turn: { latest: boolean } }) => void} */
+    let resolveLoad = () => {};
+    const load = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+    setReviewSources({ load });
+    openTurnReview({ files: [{ path: "a.js" }], userEntryId: "chat-a" });
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    resetReview();
+    resolveLoad({
+      files: [{ path: "stale.js", before: "a\n", after: "b\n" }],
+      turn: { latest: true },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    showPiReview();
+    expect(reviewPaneElement()?.textContent).not.toContain("stale.js");
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(load.mock.calls[1]?.[0]).toBe("turn");
+  });
+
+  it("reloads an open latest turn when the run settles and leaves a chosen turn alone", async () => {
+    const load = vi.fn(async (/** @type {string} */ key) => ({
+      files: [{ path: `from-${key}.js`, before: "a\n", after: "b\n" }],
+      turn: { latest: key === "turn" },
+    }));
+    setReviewSources({ load });
+    openTurnReview({ files: [{ path: "a.js" }], userEntryId: "u7", number: 3 });
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("from-turn:u7.js"));
+    const chosen = load.mock.calls.length;
+    reviewTurnSettled();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(load.mock.calls.length).toBe(chosen);
+    expect(reviewPaneElement()?.textContent).toContain("from-turn:u7.js");
+
+    openTurnReview({ files: [{ path: "a.js" }] });
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("turn", { extraPaths: ["a.js"] }));
+    const latest = load.mock.calls.length;
+    reviewTurnSettled();
+    await vi.waitFor(() => expect(load.mock.calls.length).toBe(latest + 1));
+    expect(load.mock.calls.at(-1)?.[0]).toBe("turn");
+    expect(reviewPaneElement()?.textContent).toContain("from-turn.js");
+
+    reviewListElement()
+      ?.querySelectorAll(".review-scope button")[1]
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("session", { extraPaths: [] }));
+    const sessionCalls = load.mock.calls.length;
+    reviewTurnSettled();
+    await vi.waitFor(() => expect(load.mock.calls.length).toBe(sessionCalls + 1));
+    expect(load.mock.calls.at(-1)?.[0]).toBe("session");
+  });
+
+  it("reloads the latest turn from the Review rail and keeps a chosen turn", async () => {
+    let generation = 0;
+    const load = vi.fn(async (/** @type {string} */ key) => {
+      generation += 1;
+      return {
+        files: [{ path: `${key}-${generation}.js`, before: "a\n", after: "b\n" }],
+        turn: { latest: key === "turn" },
+      };
+    });
+    setReviewSources({ load });
+    showPiReview();
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("turn-1.js"));
+    showPiReview();
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("turn-2.js"));
+
+    openTurnReview({ files: [{ path: "a.js" }], userEntryId: "u4" });
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("turn:u4-"));
+    const calls = load.mock.calls.length;
+    showPiReview();
+    await Promise.resolve();
+    expect(load.mock.calls.length).toBe(calls);
+    expect(reviewPaneElement()?.textContent).toContain("turn:u4-");
+  });
+
+  it("offers no undo and sends nothing while Pi is working", async () => {
+    let working = false;
+    const run = vi.fn();
+    setReviewCommands({
+      has: (name) => name === "undo" || name === "redo",
+      isWorking: () => working,
+      run,
+    });
+    setReviewSources({ load: async () => ({ files: payload.files, turn: { latest: true } }) });
+    openTurnReview({ files: payload.files, userEntryId: "u9" });
+    await vi.waitFor(() =>
+      expect(reviewPaneElement()?.querySelector(".review-undo-turn")).not.toBeNull(),
+    );
+    working = true;
+    reviewPaneElement()
+      ?.querySelector(".review-undo-turn")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(run).not.toHaveBeenCalled();
+    expect(centerReviewOpen()).toBe(true);
+    paintReview();
+    expect(reviewPaneElement()?.querySelector(".review-undo-turn")).toBeNull();
+    expect(reviewPaneElement()?.querySelector(".review-redo-turn")).toBeNull();
+    const note = reviewPaneElement()?.querySelector(".review-view-head .review-working");
+    expect(note?.textContent).toMatch(/review\.working|Pi is still working/);
+  });
+
+  it("reloads an open git diff on reset and keeps an open commit diff", async () => {
+    const load = vi.fn(async () => ({
+      files: [{ path: "git.js", before: "a\n", after: "b\n" }],
+    }));
+    setReviewSources({ load });
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", { detail: { path: "git.js" } }),
+    );
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("git.js"));
+    const calls = load.mock.calls.length;
+    resetReview();
+    expect(centerReviewOpen()).toBe(true);
+    expect(leadTab("review")).not.toBeNull();
+    await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(calls));
+    expect(reviewPaneElement()?.textContent).toContain("git.js");
+
+    openCommitFile({
+      commitOid: "abc1234ffff",
+      subject: "Keep me",
+      path: "kept.js",
+      status: "M",
+      patch: "@@ -1 +1 @@\n-old\n+new\n",
+    });
+    resetReview();
+    paintReview();
+    expect(centerReviewOpen()).toBe(true);
+    expect(leadTab("review")?.label).toContain("Keep me");
+    expect(reviewPaneElement()?.textContent).toContain("kept.js");
+  });
+
   it("opens the file in the editor without closing its tab", () => {
     /** @type {{ type: string, path?: string }[]} */
     const actions = [];
@@ -385,5 +579,174 @@ describe("review pane", () => {
     expect(actions[0]).toMatchObject({ type: "file.preview", path: "a.js" });
     expect(centerReviewOpen()).toBe(false);
     expect(leadTab("review")?.active).toBe(false);
+  });
+
+  it("opens each git group from its own patch", async () => {
+    const load = vi.fn(async () => {
+      throw new Error("whole tree");
+    });
+    const diff = vi.fn(async (/** @type {string} */ group) => ({
+      type: "git_diff",
+      diff: { rawPatch: `@@ -1 +1 @@\n-old\n+${group}-line\n`, truncated: false },
+    }));
+    setReviewSources({ load });
+    setReviewGit({ diff });
+    for (const group of ["staged", "changes", "untracked"]) {
+      document.dispatchEvent(
+        new CustomEvent("spopi-review-git-file", {
+          detail: { path: "a.js", group, pathBytesBase64: "YQ==", status: "M" },
+        }),
+      );
+      await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain(`${group}-line`));
+      expect(diff).toHaveBeenCalledWith(group, "YQ==");
+      expect(load).not.toHaveBeenCalled();
+    }
+    expect(leadTab("review")?.label).toMatch(/Untracked|review\.gitGroup\.untracked/);
+    expect(leadTab("review")?.label).toContain("a.js");
+  });
+
+  it("shows a notice and refreshes when the git row left its group", async () => {
+    const refresh = vi.fn();
+    setReviewGit({
+      diff: async () => ({ type: "git_command_failed", error: "stale path" }),
+      refresh,
+    });
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "gone.js", group: "changes", pathBytesBase64: "Z29uZQ==", status: "M" },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(reviewPaneElement()?.textContent).toMatch(
+        /no changes in this group|review\.gitGroupGone/,
+      ),
+    );
+    expect(refresh).toHaveBeenCalled();
+    expect(reviewPaneElement()?.querySelector(".review-row")).toBeNull();
+  });
+
+  it("titles uncommitted changes when the editor Diff button opens a file", async () => {
+    const diff = vi.fn(async () => ({
+      type: "git_diff",
+      diff: { rawPatch: "@@ -1 +1 @@\n-old\n+head-line\n", truncated: false },
+    }));
+    setReviewGit({ diff });
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "a.js", group: "head", pathBytesBase64: "YS5qcw==" },
+      }),
+    );
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("head-line"));
+    expect(diff).toHaveBeenCalledWith("head", "YS5qcw==");
+    expect(leadTab("review")?.label).toMatch(/Uncommitted changes|review\.gitGroup\.head/);
+    expect(leadTab("review")?.label).toContain("a.js");
+  });
+
+  it("does not open Review when a file has no uncommitted changes", async () => {
+    leaveLeadTab();
+    const refresh = vi.fn();
+    setReviewGit({
+      diff: async () => ({ type: "git_command_failed", error: "stale path" }),
+      refresh,
+    });
+    /** @type {CustomEvent[]} */
+    const notices = [];
+    const onNotice = (/** @type {Event} */ event) => {
+      notices.push(/** @type {CustomEvent} */ (event));
+    };
+    document.addEventListener("spopi-preview-no-diff", onNotice);
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "clean.js", group: "head", pathBytesBase64: "Y2xlYW4uanM=" },
+      }),
+    );
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    document.removeEventListener("spopi-preview-no-diff", onNotice);
+    expect(centerReviewOpen()).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(notices[0]?.detail).toMatchObject({ path: "clean.js" });
+  });
+
+  it("does not open Review when the project is not a Git repository", async () => {
+    leaveLeadTab();
+    setReviewGit({
+      diff: async () => ({ type: "git_command_failed", error: "not a git repository" }),
+    });
+    /** @type {CustomEvent[]} */
+    const notices = [];
+    const onNotice = (/** @type {Event} */ event) => {
+      notices.push(/** @type {CustomEvent} */ (event));
+    };
+    document.addEventListener("spopi-preview-no-diff", onNotice);
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "notes.txt", group: "head", pathBytesBase64: "bm90ZXMudHh0" },
+      }),
+    );
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    document.removeEventListener("spopi-preview-no-diff", onNotice);
+    expect(centerReviewOpen()).toBe(false);
+    expect(notices[0]?.detail).toMatchObject({ path: "notes.txt" });
+  });
+
+  it("drops a slower git diff that finishes after a later click", async () => {
+    /** @type {(() => void) | undefined} */
+    let releaseStaged;
+    const diff = vi.fn((/** @type {string} */ group) => {
+      if (group === "staged") {
+        return new Promise((resolve) => {
+          releaseStaged = () =>
+            resolve({
+              type: "git_diff",
+              diff: { rawPatch: "@@ -1 +1 @@\n-a\n+stale-staged\n" },
+            });
+        });
+      }
+      return Promise.resolve({
+        type: "git_diff",
+        diff: { rawPatch: "@@ -1 +1 @@\n-a\n+from-changes\n" },
+      });
+    });
+    setReviewGit({ diff });
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "a.js", group: "staged", pathBytesBase64: "YQ==", status: "M" },
+      }),
+    );
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "b.js", group: "changes", pathBytesBase64: "Yg==", status: "M" },
+      }),
+    );
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("from-changes"));
+    releaseStaged?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reviewPaneElement()?.textContent).toContain("from-changes");
+    expect(reviewPaneElement()?.textContent).not.toContain("stale-staged");
+  });
+
+  it("n and p open the adjacent git row", async () => {
+    const diff = vi.fn(async (_group, /** @type {string} */ pathBytesBase64) => ({
+      type: "git_diff",
+      diff: { rawPatch: `@@ -1 +1 @@\n-old\n+${pathBytesBase64}\n` },
+    }));
+    setReviewGit({
+      diff,
+      adjacent: (_group, _id, delta) =>
+        delta > 0
+          ? { path: "b.js", group: "untracked", pathBytesBase64: "Yg==", status: "A" }
+          : { path: "a.js", group: "staged", pathBytesBase64: "YQ==", status: "M" },
+    });
+    document.dispatchEvent(
+      new CustomEvent("spopi-review-git-file", {
+        detail: { path: "a.js", group: "staged", pathBytesBase64: "YQ==", status: "M" },
+      }),
+    );
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("YQ=="));
+    const next = reviewPaneElement()?.querySelectorAll(".spopi-review-step");
+    next?.[next.length - 1]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => expect(reviewPaneElement()?.textContent).toContain("Yg=="));
+    expect(diff).toHaveBeenCalledWith("untracked", "Yg==");
   });
 });

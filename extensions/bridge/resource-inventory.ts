@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { PackageSource, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { readJsonFile } from "./json-file";
 import {
   buildPackageSkillInventory,
   dedupeConfiguredPackages,
@@ -119,7 +120,7 @@ function readFilters(
   if (!existsSync(settingsPath)) return map;
   let parsed: { packages?: unknown };
   try {
-    parsed = JSON.parse(readFileSync(settingsPath, "utf8"));
+    parsed = readJsonFile(settingsPath) as { packages?: unknown };
   } catch {
     return map;
   }

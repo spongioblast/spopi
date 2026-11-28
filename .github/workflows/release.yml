@@ -26,12 +26,15 @@ jobs:
             rust_target: x86_64-apple-darwin
           # Linux AppImage only. It is the one Linux target the updater
           # supports, and it avoids shipping deb/rpm next to it. Built on
-          # 24.04 so the bundled WebKitGTK matches current distros (jammy's
-          # 4.1 segfaults on Fedora 43+).
-          - os: ubuntu-24.04
+          # Ubuntu 22.04. Measured 2026-11-27: usr/bin/spopi needs GLIBC_2.34
+          # and the bundled WebKitGTK needs GLIBC_2.35 (hypot). The window, a
+          # fake-provider chat, and the terminal worked on Ubuntu 22.04,
+          # Ubuntu 26.04, and Fedora 43. Jammy's WebKitGTK 4.1 did not segfault
+          # on that Fedora 43 run.
+          - os: ubuntu-22.04
             pi_target_platform: linux-x64
             linux_bundles: appimage
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             pi_target_platform: linux-arm64
             linux_bundles: appimage
           - os: windows-2022
@@ -124,7 +127,8 @@ jobs:
             gstreamer1.0-tools \
             gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good \
-            patchelf
+            patchelf \
+            binutils
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -329,6 +333,36 @@ jobs:
             exit 1
           fi
           echo "no bundled libwayland-client"
+          # glibc 2.35 is the floor measured on the Ubuntu 22.04 build
+          # (2026-11-27): the main binary's highest symbol was GLIBC_2.34 and
+          # bundled WebKitGTK's was GLIBC_2.35. A newer symbol means the build
+          # host drifted upward.
+          glibc_ok() {
+            awk -v n="$1" 'BEGIN { split(n, a, "."); if ((a[1] + 0) > 2 || ((a[1] + 0) == 2 && (a[2] + 0) > 35)) exit 1 }'
+          }
+          highest_glibc() {
+            objdump -T "$1" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -t. -k1,1n -k2,2n | tail -1
+          }
+          main_bin="$(find "$workdir/squashfs-root" -type f -path '*/usr/bin/spopi' | head -1)"
+          if [ -z "$main_bin" ]; then
+            echo "::error::the AppImage does not contain usr/bin/spopi"
+            exit 1
+          fi
+          highest="$(highest_glibc "$main_bin")"
+          echo "usr/bin/spopi highest glibc symbol is GLIBC_${highest}"
+          if ! glibc_ok "$highest"; then
+            echo "::error::usr/bin/spopi needs GLIBC_${highest}, newer than 2.35"
+            exit 1
+          fi
+          webkit="$(find "$workdir/squashfs-root" -type f -name 'libwebkit2gtk-4.1.so.0' | head -1)"
+          if [ -n "$webkit" ]; then
+            wk="$(highest_glibc "$webkit")"
+            echo "bundled WebKitGTK highest glibc symbol is GLIBC_${wk}"
+            if ! glibc_ok "$wk"; then
+              echo "::error::bundled WebKitGTK needs GLIBC_${wk}, newer than 2.35"
+              exit 1
+            fi
+          fi
 
       # macOS Developer ID signing + notarization. An unset secret reaches the
       # step as an empty string, and the bundler treats a present-but-empty

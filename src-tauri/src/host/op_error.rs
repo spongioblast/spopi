@@ -42,6 +42,20 @@ impl From<HostDataError> for OpError {
             HostDataError::InvalidMentionQuery => {
                 Self::new("invalid_mention_query", "File mention query is invalid")
             }
+            HostDataError::WorkspaceRoot => Self::new(
+                "workspace_root",
+                "The project folder itself cannot be changed",
+            ),
+            HostDataError::AlreadyExists => Self::new(
+                "already_exists",
+                "A file or folder with that name already exists",
+            ),
+            HostDataError::InvalidName => {
+                Self::new("invalid_name", "The name cannot contain a path separator")
+            }
+            HostDataError::ProtectedPath => {
+                Self::new("protected_path", "Paths inside .git cannot be changed")
+            }
             HostDataError::Io(message) => Self::new("file_access_failed", message),
         }
     }

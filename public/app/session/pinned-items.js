@@ -1,21 +1,22 @@
 // ABOUTME: Persists ordered workspace and session Pins in the ui.* preference store.
 // ABOUTME: Owns capacity checks, deduplication, and change detection.
 
-import { uiStore } from "../storage/ui-store.js";
+import { isUiStoreHydrating, uiStore, uiStoreReady } from "../storage/ui-store.js";
 
 /**
  * Pinned Items — ordered workspace and session Pins in the ui.* store.
  *
  * Owns parsing, normalization, deduplication, capacity-bounded writes,
- * and change detection. The store is keyed by
- * `project.path` (workspace) and `session.id` (session) - both stable for
- * the current session lifetime; restart-fresh ids invalidate the pin, by
- * design, matching the lifetime of `favourites` / `archived` lists.
+ * and change detection. A workspace pin is keyed by its folder path and a
+ * session pin by the session id from the session file. Both stay valid
+ * across restarts.
  *
- * Mutations read the newest storage value immediately before rewriting so
- * concurrent tabs converge. Pins never evict: a mutation that would exceed
- * MAX_PINNED_ITEMS is rejected with a typed error and the existing storage
- * value is preserved.
+ * Mutations read the cached value immediately before rewriting. The host
+ * tells other windows about the write, so the cache matches the saved list
+ * before the next mutation. A pin made before the first load finishes waits
+ * for that load and then merges into the saved list. Pins never evict: a
+ * mutation that would exceed MAX_PINNED_ITEMS is rejected with a typed error
+ * and the existing storage value is preserved.
  *
  * @typedef {{ id: string, path: string }} PinnedWorkspace
  * @typedef {{ workspaces: PinnedWorkspace[], sessions: string[] }} PinnedState
@@ -387,7 +388,7 @@ export function createPinnedItemsStore(options = {}) {
     return true;
   };
   /** @param {(current: PinnedState) => PinnedState} operation */
-  const mutate = (operation) => {
+  const runMutation = (operation) => {
     if (destroyed) return { ok: false, error: "write", state: snapshot(), changed: false };
     try {
       const current = readPinnedItems(storageRef);
@@ -403,6 +404,14 @@ export function createPinnedItemsStore(options = {}) {
         changed: false,
       };
     }
+  };
+  /** @param {(current: PinnedState) => PinnedState} operation */
+  const mutate = (operation) => {
+    if (!isUiStoreHydrating()) return runMutation(operation);
+    void uiStoreReady.then(() => {
+      if (!destroyed) runMutation(operation);
+    });
+    return { ok: true, changed: false, state: snapshot() };
   };
   const refreshFromStorage = () => {
     const next = readPinnedItems(storageRef);

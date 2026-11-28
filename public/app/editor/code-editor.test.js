@@ -38,6 +38,18 @@ describe("createCodeEditor", async () => {
     editor.destroy();
   });
 
+  test("stores CRLF text as LF", async () => {
+    const editor = await createCodeEditor({
+      container,
+      value: "a\r\nb\r\n",
+      readOnly: false,
+    });
+    expect(editor.getValue()).toBe("a\nb\n");
+    editor.setValue("a\r\nX\r\n");
+    expect(editor.getValue()).toBe("a\nX\n");
+    editor.destroy();
+  });
+
   test("creates editor with line numbers in edit mode", async () => {
     const editor = await createCodeEditor({
       container,

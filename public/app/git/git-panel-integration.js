@@ -4,8 +4,9 @@
 import { t } from "../i18n/i18n.js";
 import { headerChromeRefs } from "../shell/chrome/chat.js";
 import { fileSidebarRefs } from "../shell/chrome/file-sidebar.js";
+import { refreshProjectHeader } from "../shell/project-header.js";
 import { GitClient } from "./git-client.js";
-import { GitPanel } from "./git-panel.js";
+import { GitPanel, gitReviewDetail } from "./git-panel.js";
 import { createGitRefreshHooks } from "./git-refresh-hooks.js";
 
 /**
@@ -19,7 +20,6 @@ import { createGitRefreshHooks } from "./git-refresh-hooks.js";
  *   type?: string,
  *   requestId?: string,
  *   command?: Record<string, unknown>,
- *   workspaceGeneration?: number,
  * }} GitClientSendMessage
  */
 
@@ -33,7 +33,6 @@ import { createGitRefreshHooks } from "./git-refresh-hooks.js";
  *   truncated?: boolean,
  *   message?: string,
  *   error?: unknown,
- *   confirmationToken?: string,
  *   status?: string,
  *   [key: string]: unknown,
  * }} GitPanelFrame
@@ -97,6 +96,14 @@ function isNotGitRepoError(error) {
   return message.includes("not a git repository");
 }
 
+/** Host rejections keep only `error.message`; the git_command_failed code is dropped.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function commandFailureText(error) {
+  return error instanceof Error ? error.message : String(error ?? "");
+}
+
 /**
  * @param {MountGitPanelOptions} [options]
  * @returns {{
@@ -145,6 +152,24 @@ export function mountGitPanel({
       message.type === "git_ai_commit_message"
         ? { type: "git_ai_commit_message", requestId: message.requestId }
         : { ...message.command, requestId: message.requestId };
+    /** @param {unknown} error */
+    const failedFrame = (error) => ({
+      type: "git_command_failed",
+      requestId: message.requestId,
+      error: commandFailureText(error),
+    });
+    // "not a git repository" and "git missing" return before the commit, push,
+    // pull, and init branches. Those busy flags still have to end.
+    /** @param {unknown} error */
+    const releaseBusyWork = (error) => {
+      const text = commandFailureText(error);
+      if (panel?.pendingCommitRequestId === message.requestId) panel.applyCommitFailure(text);
+      if (panel?.pendingPushRequestId === message.requestId) {
+        panel.applyPushResult({ status: "failed", error: text });
+      }
+      if (panel?.pendingInitRequestId === message.requestId) panel.applyInitFailure(text);
+      if (panel) panel.remoteInProgress = false;
+    };
     runtimeRef
       .git(payload, getTargetFn())
       .then((/** @type {unknown} */ response) => {
@@ -157,19 +182,24 @@ export function mountGitPanel({
       })
       .catch((/** @type {unknown} */ error) => {
         if (isGitUnavailableError(error)) {
+          releaseBusyWork(error);
           panel?.setGitMissing(true);
           onSnapshot?.(null);
+          // Still settle branch-menu / fileAtHead waiters. They would sit for 10s.
+          client.resolveResponse(failedFrame(error));
           return;
         }
         // Contract: a non-repo workspace is a panel state; it must never
         // reach showError (which flips the header to Disconnected).
         if (isNotGitRepoError(error)) {
+          releaseBusyWork(error);
           panel?.setNotGitRepo(true);
           onSnapshot?.(null);
           headerChromeRefs().diffSidebarToggle?.classList.add("hidden");
+          client.resolveResponse(failedFrame(error));
           return;
         }
-        onError?.(error);
+        handleFrame(failedFrame(error));
       });
   };
 
@@ -177,12 +207,6 @@ export function mountGitPanel({
   // `{ timeoutMs?: number }` while sibling files are still being typed.
   const clientOptions = { send };
   const client = new GitClient(clientOptions);
-
-  // The native Host backend always uses generation 0 (workspace roots are
-  // stable per process — there is no workspace-swap lifecycle). Without this
-  // call, generation stays null and every command() returns early, so the
-  // panel never sends a status request and renders empty.
-  client.setWorkspaceGeneration(0);
 
   /** @param {GitPanelFrame} frame */
   const handleFrame = (frame) => {
@@ -259,7 +283,7 @@ export function mountGitPanel({
       panel.applyAiFailure(normalized.error);
     } else if (normalized.type === "git_commit_confirmation_required") {
       if (normalized.requestId !== panel.pendingCommitRequestId) return;
-      panel.applyConfirmationToken(normalized.confirmationToken);
+      panel.applyPartialConfirmation();
     } else if (normalized.type === "git_commit_started") {
       if (normalized.requestId !== panel.pendingCommitRequestId) return;
       panel.setCommitInProgress(true);
@@ -277,10 +301,14 @@ export function mountGitPanel({
       panel.remoteInProgress = false;
       panel.refresh();
     } else if (normalized.type === "git_command_failed") {
-      client.consumeWriteFailure(normalized);
+      const writeFailed = client.consumeWriteFailure(normalized);
       panel.historyPanel?.handleFailure(normalized.requestId);
       panel.remoteInProgress = false;
+      const failureText =
+        typeof normalized.error === "string" ? normalized.error : String(normalized.error ?? "");
+      let shown = false;
       if (isGitUnavailableError(normalized.error)) {
+        shown = true;
         panel.setGitMissing(true);
         onSnapshot?.(null);
       } else if (
@@ -298,16 +326,34 @@ export function mountGitPanel({
         // itself proves the workspace is not a repository, hide the header
         // pill immediately instead of leaving an entry that cannot work.
         headerChromeRefs().diffSidebarToggle?.classList.add("hidden");
+        shown = true;
       } else if (normalized.requestId === panel.pendingInitRequestId) {
+        shown = true;
         panel.applyInitFailure(normalized.error);
       } else if (
         panel.isStatusFailure(normalized.requestId) ||
         normalized.requestId === panel.pendingCommitRequestId
       ) {
+        shown = true;
         panel.applyCommitFailure(normalized.error);
-      } else if (!awaited) {
+      } else if (normalized.requestId === panel.pendingAiRequestId) {
+        shown = true;
+        panel.applyAiFailure(normalized.error);
+      } else if (writeFailed) {
+        shown = true;
         panel.applyRemoteError(normalized.error);
+        panel.refresh();
+      } else if (normalized.requestId === panel.pendingPushRequestId) {
+        shown = true;
+        panel.applyPushResult({ status: "failed", error: failureText });
+      } else if (!awaited) {
+        shown = true;
+        panel.applyRemoteError(normalized.error);
+      } else {
+        // The branch menu, remote dialog, or fileAtHeadText shows this frame.
+        shown = true;
       }
+      if (!shown) onError?.(normalized.error);
     }
   };
 
@@ -319,8 +365,10 @@ export function mountGitPanel({
     container: containerRef,
     fileList,
     client: /** @type {import("./git-panel.js").GitClientLike} */ (/** @type {unknown} */ (client)),
-    onReviewFile: (path) => {
-      document.dispatchEvent(new CustomEvent("spopi-review-git-file", { detail: { path } }));
+    onReviewFile: (entry, group) => {
+      document.dispatchEvent(
+        new CustomEvent("spopi-review-git-file", { detail: gitReviewDetail(entry, group) }),
+      );
     },
     /**
      * @param {string} requestId
@@ -372,6 +420,9 @@ export function mountGitPanel({
 
   const hooks = createGitRefreshHooks({
     refresh: () => panel.refresh(),
+    refreshHeader: () => {
+      void refreshProjectHeader();
+    },
     isVisible: () => currentTab === "git",
     /** @param {(frame: GitPanelFrame) => void} listener */
     subscribe: (listener) => runtimeRef.subscribe(listener),
@@ -385,7 +436,6 @@ export function mountGitPanel({
   const unsubscribe = runtimeRef.subscribe((frame) => {
     if (frame?.type?.startsWith("git_")) handleFrame(frame);
   });
-
   return {
     panel,
     client,

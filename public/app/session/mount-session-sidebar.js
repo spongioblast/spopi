@@ -3,6 +3,7 @@
 
 import { sidebarChromeRefs } from "../shell/chrome/sidebar.js";
 import { overlayChromeRefs } from "../shell/overlay-chrome.js";
+import { mountHomeWorktree } from "./session-sidebar-menus.js";
 import { createSessionInProjectViaHost } from "./workspace-actions.js";
 
 /**
@@ -72,6 +73,7 @@ export function mountSessionSidebar({
     onSessionsLoaded: subscribeToLiveSessions,
     onError: showError,
   });
+  mountHomeWorktree(/** @type {import("./session-sidebar.js").SessionSidebar} */ (sidebar));
   const search = sidebarChromeRefs();
   const dialog = overlayChromeRefs();
   mountSessionSearchDialog({

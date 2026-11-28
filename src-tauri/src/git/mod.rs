@@ -1,5 +1,5 @@
-// ABOUTME: Executes owner-scoped Git status and diff reads against host-derived workspaces.
-// ABOUTME: Snapshot records bind raw paths to a generation so browser data cannot authorize Git access.
+// ABOUTME: Git status, diffs, and writes for one host-derived workspace.
+// ABOUTME: Each command names what the window saw; the host compares it with the repository now.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 mod ai_snapshot;
@@ -26,7 +26,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
 
 /// A poisoned lock still holds the last value written. Keep serving it.
 fn recover_lock<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -35,9 +34,6 @@ fn recover_lock<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 pub const MAX_STATUS_ENTRIES: usize = 1_200;
 pub const GIT_NOT_FOUND: &str = "git_not_found";
-static NEXT_SNAPSHOT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-const SNAPSHOT_TTL: Duration = Duration::from_secs(300);
-const MAX_SNAPSHOTS_PER_OWNER: usize = 8;
 const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 const COMMIT_DEADLINE: Duration = Duration::from_secs(300);
 // Push crosses the network, so it needs far more headroom than the 30s write
@@ -49,7 +45,7 @@ pub const PUSH_DETACHED_HEAD: &str = "push_detached_head";
 pub const PUSH_NO_REMOTE: &str = "push_no_remote";
 const MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 64 * 1024;
-const GIT_READ_DEADLINE: Duration = Duration::from_secs(10);
+pub(crate) const GIT_READ_DEADLINE: Duration = Duration::from_secs(10);
 const GIT_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 /// `worktree add` checks out a full tree, so it cannot share the 30s write cap.
 const GIT_WORKTREE_DEADLINE: Duration = Duration::from_secs(600);
@@ -57,7 +53,6 @@ const GIT_WORKTREE_DEADLINE: Duration = Duration::from_secs(600);
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatusSnapshot {
-    pub snapshot_id: String,
     pub head_state: String,
     pub head_oid: Option<String>,
     pub index_tree_oid: Option<String>,
@@ -113,8 +108,6 @@ pub struct GitStatusEntry {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GitDiffResponse {
-    pub snapshot_id: String,
-    pub comparison: String,
     pub path_bytes_base64: String,
     pub raw_patch: String,
     pub truncated: bool,
@@ -135,7 +128,6 @@ pub struct GitPushOutcome {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GitAiSnapshot {
-    pub snapshot_id: String,
     pub head_state: String,
     pub head_oid: Option<String>,
     pub index_tree_oid: Option<String>,
@@ -161,30 +153,17 @@ pub struct GitPathIdentity {
     pub group: String,
     pub path_bytes: Vec<u8>,
     pub original_path_bytes: Option<Vec<u8>>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct SnapshotRecord {
-    owner: String,
-    root: PathBuf,
-    generation: u64,
-    created: Instant,
-    entries: Vec<GitStatusEntry>,
-    head_state: String,
-    head_oid: Option<String>,
-    index_tree_oid: Option<String>,
-    partial_stage_token: Option<String>,
-    partial_stage_token_created: Option<Instant>,
-    amend: bool,
+    pub xy: Option<String>,
+    pub entry_kind: String,
+    pub submodule: Option<String>,
 }
 
 #[derive(Clone, Default)]
 pub struct GitService {
-    pub(crate) snapshots: Arc<Mutex<HashMap<String, SnapshotRecord>>>,
     /// Per-canonical-root write locks. Each canonical workspace gets its own
     /// lock so writes to different workspaces run in parallel; writes to the
-    /// same workspace are serialized. Idle slots are pruned when no snapshot,
-    /// outcome, or running commit references the root.
+    /// same workspace are serialized. Idle slots are pruned when no running
+    /// write holds the root.
     pub(crate) write_slots: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
 }
 
@@ -223,8 +202,40 @@ fn record_value<'a>(record: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
 fn display_path(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).to_string()
 }
-fn path_field(record: &[u8]) -> &[u8] {
-    record.rsplit(|b| *b == b' ').next().unwrap_or_default()
+fn git_line(root: &Path, args: &[&str]) -> Option<String> {
+    git(root, args)
+        .ok()
+        .map(|bytes| display_path(&bytes).trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+fn status_entries(root: &Path) -> Result<Vec<GitStatusEntry>, String> {
+    Ok(parse_porcelain_v2_z(&git(
+        root,
+        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
+    )?)
+    .entries)
+}
+fn entry_has_path(entry: &GitStatusEntry, path: &[u8]) -> bool {
+    BASE64.decode(&entry.path_bytes_base64).ok().as_deref() == Some(path)
+}
+fn entry_original_bytes(entry: &GitStatusEntry) -> Option<Vec<u8>> {
+    entry
+        .original_path_bytes_base64
+        .as_deref()
+        .and_then(|value| BASE64.decode(value).ok())
+}
+fn partly_staged(entry: &GitStatusEntry) -> bool {
+    let bytes = entry.xy.as_deref().unwrap_or("").as_bytes();
+    bytes.first().is_some_and(|value| *value != b'.')
+        && bytes.get(1).is_some_and(|value| *value != b'.')
+}
+/// The path is everything after the fixed fields: 8 for an ordinary entry, 9 for a rename.
+/// Porcelain v2 with `-z` does not quote paths, so a later space is part of the path.
+fn path_after(record: &[u8], fixed: usize) -> &[u8] {
+    record
+        .splitn(fixed + 1, |b| *b == b' ')
+        .nth(fixed)
+        .unwrap_or_default()
 }
 fn header_fields(record: &[u8]) -> Vec<&[u8]> {
     record.splitn(10, |b| *b == b' ').collect()
@@ -435,7 +446,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> ParsedStatus {
             }
             b'1' => {
                 let state = xy(record);
-                let path = path_field(record);
+                let path = path_after(record, 8);
                 (
                     GitStatusEntry {
                         record_type: "1".into(),
@@ -455,9 +466,11 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> ParsedStatus {
             }
             b'2' => {
                 let state = xy(record);
-                let path = path_field(record);
+                let path = path_after(record, 9);
                 let original = records.get(index + 1).copied().unwrap_or_default();
                 index += 1;
+                let staged = changed(state.as_ref(), 0);
+                let worktree = changed(state.as_ref(), 1);
                 (
                     GitStatusEntry {
                         record_type: "2".into(),
@@ -471,8 +484,8 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> ParsedStatus {
                         unmerged_modes: None,
                         unmerged_object_ids: None,
                     },
-                    true,
-                    true,
+                    staged,
+                    worktree,
                 )
             }
             b'u' => {

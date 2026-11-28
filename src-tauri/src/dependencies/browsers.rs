@@ -1,5 +1,5 @@
 // ABOUTME: Finds Chrome, Chromium, Brave, and Edge already installed on the computer.
-// ABOUTME: Snap Chromium is reported so the Surf card can warn that it cannot connect.
+// ABOUTME: Snap Chromium is reported so Surf's setup can warn that it cannot connect.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};

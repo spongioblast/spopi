@@ -222,13 +222,17 @@ export function mountAtFileMention(options) {
   }
 
   /**
+   * A directory opened with Tab keeps the caret inside its path so the menu lists its children;
+   * every other insert finishes the mention with a space, so typing starts outside the pill.
    * @param {string} value
    * @param {boolean} isDirectory
+   * @param {boolean} [browse]
    */
-  function insertValue(value, isDirectory) {
+  function insertValue(value, isDirectory, browse = false) {
     const active = activeAtMention(input);
     const cursor = input.selectionStart ?? input.value.length;
-    const suffix = isDirectory ? "" : " ";
+    const continuePath = isDirectory && browse;
+    const suffix = continuePath ? "" : " ";
     // Replace an active `@` token if the caret is inside one, otherwise append
     // the mention at the current caret position.
     const start = active ? active.start : cursor;
@@ -259,7 +263,7 @@ export function mountAtFileMention(options) {
     }
     // For a quoted directory, setRangeText(..., "end") lands the caret after the
     // closing quote; move it back inside so typing can continue the path.
-    if (isDirectory && value.endsWith('"')) {
+    if (continuePath && value.endsWith('"')) {
       const pos = (input.selectionStart ?? 0) - 1;
       input.setSelectionRange(pos, pos);
     }
@@ -270,11 +274,12 @@ export function mountAtFileMention(options) {
 
   /**
    * @param {number} index
+   * @param {{ browse?: boolean }} [choice]
    */
-  function select(index) {
+  function select(index, { browse = false } = {}) {
     const candidate = matches[index];
     if (!candidate) return;
-    insertValue(candidate.value, candidate.isDirectory);
+    insertValue(candidate.value, candidate.isDirectory, browse);
     close();
   }
 
@@ -369,7 +374,7 @@ export function mountAtFileMention(options) {
     if ((event.key === "Enter" || event.key === "Tab") && matches.length > 0) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      select(selectedIndex);
+      select(selectedIndex, { browse: event.key === "Tab" });
     }
   }
 

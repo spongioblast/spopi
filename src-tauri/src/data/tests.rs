@@ -2,8 +2,8 @@
 // ABOUTME: Each test uses a temporary workspace.
 // ABOUTME: Unit tests moved out of the facade.
 use super::{
-    git_output, parse_session_metrics, parse_session_summary_with_metadata, read_jsonl_entries,
-    FileKind, HostDataError, HostDataPlane,
+    parse_session_metrics, parse_session_summary_with_metadata, read_jsonl_entries, FileKind,
+    HostDataError, HostDataPlane,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -28,8 +28,12 @@ fn isolated_workspace(label: &str) -> (std::path::PathBuf, HostDataPlane, std::p
 #[test]
 fn missing_git_binary_is_treated_as_unavailable() {
     let mut command = Command::new("spopi-missing-git-binary-for-tests");
-    command.arg("--version");
-    assert!(git_output(command).is_none());
+    command
+        .arg("--version")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let error = crate::git::run_git(command, std::time::Duration::from_secs(2)).unwrap_err();
+    assert_eq!(error, crate::git::GIT_NOT_FOUND);
 }
 
 #[test]
@@ -45,15 +49,6 @@ fn workspace_info_without_git_metadata_still_returns_the_path() {
     assert!(!info.is_git);
     assert!(info.git_branch.is_none());
     assert!(info.repository.is_empty());
-    fs::remove_dir_all(temp).unwrap();
-}
-
-#[test]
-fn git_stat_without_a_repository_is_empty_not_an_error() {
-    let (temp, data, _) = isolated_workspace("git-optional-status");
-    let stat = data.git_stat("workspace-a").unwrap();
-    assert!(!stat.is_git_repository);
-    assert_eq!(stat.files_changed, 0);
     fs::remove_dir_all(temp).unwrap();
 }
 

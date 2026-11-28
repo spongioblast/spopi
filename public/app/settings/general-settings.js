@@ -100,18 +100,15 @@ function staticValue(id, text, i18n, loading) {
 export function mountGeneralSettings(root, deps) {
   if (!root) return { refresh() {}, reload() {}, destroy() {} };
   const switches = createGeneralToggles(deps);
-  // The page mounts at startup, before the host connection is open, so a read made
-  // then fails. Rows register their loaders: a failed load retries each second for a
-  // while, and opening Settings runs every loader again.
+  // Rows register their loaders. Opening Settings runs every loader again.
+  // The gateways wait for the host socket, so a load is not retried here.
   /** @type {Array<() => Promise<unknown> | undefined>} */
   const loaders = [];
   /** @param {() => Promise<unknown> | undefined} load */
-  const run = (load, attempt = 0) => {
+  const run = (load) => {
     Promise.resolve()
       .then(load)
-      .catch(() => {
-        if (attempt < 10) setTimeout(() => run(load, attempt + 1), 1000);
-      });
+      .catch(() => {});
   };
   /** @param {() => Promise<unknown> | undefined} load */
   const register = (load) => {

@@ -65,7 +65,7 @@ async function startLauncher() {
       /** @type {unknown} */ (adapter)
     );
   const data = new HostDataGateway(dataAdapter);
-  const control = new HostControlGateway(controlAdapter);
+  const control = new HostControlGateway(controlAdapter, { ready: () => adapter.ready() });
   adapter.connect();
   if (!new URLSearchParams(window.location.search).has("list")) {
     const listed = /** @type {{ sessions?: Parameters<typeof resumeLatestSession>[0] } | null} */ (

@@ -24,6 +24,40 @@ fn parses_unborn_branch() {
 }
 
 #[test]
+fn parses_a_path_with_spaces_and_a_staged_rename() {
+    let spaced = parse_porcelain_v2_z(b"1 .M N... 100644 100644 100644 a a docs/my notes.md\0");
+    assert_eq!(spaced.entries[0].display_path, "docs/my notes.md");
+    assert_eq!(
+        BASE64.decode(&spaced.entries[0].path_bytes_base64).unwrap(),
+        b"docs/my notes.md"
+    );
+    assert_eq!(spaced.counts.staged, 0);
+    assert_eq!(spaced.counts.changes, 1);
+
+    let rename =
+        parse_porcelain_v2_z(b"2 R. N... 100644 100644 100644 a a R100 new name.md\0old name.md\0");
+    assert_eq!(rename.entries.len(), 1);
+    assert_eq!(rename.entries[0].display_path, "new name.md");
+    assert_eq!(
+        rename.entries[0].original_display_path.as_deref(),
+        Some("old name.md")
+    );
+    assert_eq!(
+        BASE64
+            .decode(
+                rename.entries[0]
+                    .original_path_bytes_base64
+                    .as_deref()
+                    .unwrap()
+            )
+            .unwrap(),
+        b"old name.md"
+    );
+    assert_eq!(rename.counts.staged, 1);
+    assert_eq!(rename.counts.changes, 0);
+}
+
+#[test]
 fn init_repository_creates_main_and_is_idempotent() {
     let root = tempfile::tempdir().unwrap();
     let service = GitService::new();
@@ -66,6 +100,43 @@ fn init_repo_with_commit(root: &Path) {
     std::fs::write(root.join("file.txt"), "base\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     assert!(run(&["commit", "-m", "base"]).status.success());
+}
+
+fn identity_for(entry: &GitStatusEntry, group: &str) -> GitPathIdentity {
+    GitPathIdentity {
+        group: group.to_owned(),
+        path_bytes: BASE64.decode(&entry.path_bytes_base64).unwrap(),
+        original_path_bytes: entry
+            .original_path_bytes_base64
+            .as_deref()
+            .and_then(|value| BASE64.decode(value).ok()),
+        xy: entry.xy.clone(),
+        entry_kind: entry.entry_kind.clone(),
+        submodule: entry.submodule.clone(),
+    }
+}
+
+fn finish_commit(
+    service: &GitService,
+    root: &Path,
+    message: &str,
+    head: Option<String>,
+    tree: Option<String>,
+    amend: bool,
+) -> String {
+    let (tx, rx) = std::sync::mpsc::channel();
+    service.commit_detached(
+        root.to_path_buf(),
+        "req".into(),
+        message.to_owned(),
+        amend,
+        head,
+        tree,
+        Some(Box::new(move |frame| {
+            let _ = tx.send(frame);
+        })),
+    );
+    rx.recv_timeout(Duration::from_secs(10)).unwrap()
 }
 
 #[test]
@@ -196,7 +267,7 @@ fn remotes_can_be_added_changed_and_removed() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "origin");
     assert_eq!(listed[0].url, "git@example.com:me/a.git");
-    let snapshot = service.status("owner", root.path(), 0).unwrap();
+    let snapshot = service.status(root.path()).unwrap();
     assert_eq!(snapshot.remotes, vec!["origin".to_string()]);
     assert!(service
         .set_remote_url(root.path(), "missing", "https://example.com/a.git")
@@ -234,11 +305,7 @@ fn pull_without_an_upstream_reports_a_code() {
     );
     let published = service.push(root.path()).unwrap();
     assert!(published.set_upstream);
-    assert!(service
-        .status("owner", root.path(), 0)
-        .unwrap()
-        .upstream
-        .is_some());
+    assert!(service.status(root.path()).unwrap().upstream.is_some());
 }
 
 fn service_push_error(root: &Path) -> String {
@@ -331,30 +398,19 @@ fn stages_resolved_conflict_from_conflicted_snapshot() {
     assert!(!run(&["merge", "feature"]).status.success());
 
     let service = GitService::new();
-    let snapshot = service.status("owner", root.path(), 1).unwrap();
+    let snapshot = service.status(root.path()).unwrap();
     let entry = snapshot
         .entries
         .iter()
         .find(|entry| entry.entry_kind == "unmerged")
         .unwrap();
-    // Resolve the file in the editor, but keep the snapshot captured while
-    // it was conflicted. Git Panel Stage must accept this transition.
+    // Resolve the file in the editor after the row was drawn conflicted.
+    // Stage must accept that transition.
     std::fs::write(root.path().join("file.txt"), "resolved\n").unwrap();
     service
-        .write(
-            &snapshot.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            &[GitPathIdentity {
-                group: "conflicted".into(),
-                path_bytes: BASE64.decode(&entry.path_bytes_base64).unwrap(),
-                original_path_bytes: None,
-            }],
-            "stage",
-        )
+        .write(root.path(), &[identity_for(entry, "conflicted")], "stage")
         .unwrap();
-    let after = service.status("owner", root.path(), 1).unwrap();
+    let after = service.status(root.path()).unwrap();
     assert_eq!(after.counts.conflicted, 0);
     assert_eq!(after.counts.staged, 1);
 }
@@ -387,21 +443,21 @@ fn nested_workspace_is_rejected_for_subdirectory_root() {
 
     let service = GitService::new();
     let err = service
-        .status("owner", &sub, 1)
+        .status(&sub)
         .expect_err("nested workspace status must be refused");
     assert!(
         err.contains("nested") || err.contains("not a git repository"),
         "expected nested-repository rejection, got: {err}"
     );
     let err = service
-        .prepare_ai_snapshot("owner", &sub, 1)
+        .prepare_ai_snapshot(&sub)
         .expect_err("nested workspace AI snapshot must be refused");
     assert!(
         err.contains("nested") || err.contains("not a git repository"),
         "expected nested-repository rejection, got: {err}"
     );
     let err = service
-        .prepare_commit("snap", "owner", &sub, 1, "m", None, false)
+        .prepare_commit(&sub, "m", None, None, false)
         .expect_err("nested workspace commit must be refused");
     assert!(
         err.contains("nested") || err.contains("not a git repository"),
@@ -438,68 +494,35 @@ fn real_repo_stage_stale_and_discard_preserves_staged() {
     .success());
     std::fs::write(root.path().join("file.txt"), "two\n").unwrap();
     let service = GitService::new();
-    let before_stage = service.status("owner", root.path(), 1).unwrap();
+    let before_stage = service.status(root.path()).unwrap();
     let entry = before_stage
         .entries
         .iter()
         .find(|entry| entry.display_path == "file.txt")
         .unwrap();
-    let identity = GitPathIdentity {
-        group: "changes".into(),
-        path_bytes: b"file.txt".to_vec(),
-        original_path_bytes: None,
-    };
+    let seen = identity_for(entry, "changes");
+    assert_eq!(seen.xy.as_deref(), Some(".M"));
     service
-        .write(
-            &before_stage.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            &[identity],
-            "stage",
-        )
+        .write(root.path(), std::slice::from_ref(&seen), "stage")
         .unwrap();
     std::fs::write(root.path().join("file.txt"), "three\n").unwrap();
-    assert!(service
-        .write(
-            &before_stage.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            &[GitPathIdentity {
-                group: "changes".into(),
-                path_bytes: b"file.txt".to_vec(),
-                original_path_bytes: None
-            }],
-            "stage"
-        )
-        .is_err());
-    let after_stage = service.status("owner", root.path(), 1).unwrap();
+    let stale = service.write(root.path(), &[seen], "stage").unwrap_err();
+    assert_eq!(stale, "stale path");
+    let after_stage = service.status(root.path()).unwrap();
     let staged = after_stage
         .entries
         .iter()
         .find(|entry| entry.display_path == "file.txt")
         .unwrap();
     assert!(service.belongs_to_group(staged, "staged"));
+    assert_ne!(staged.xy.as_deref(), Some(".M"));
     service
-        .write(
-            &after_stage.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            &[GitPathIdentity {
-                group: "changes".into(),
-                path_bytes: b"file.txt".to_vec(),
-                original_path_bytes: None,
-            }],
-            "discard",
-        )
+        .write(root.path(), &[identity_for(staged, "changes")], "discard")
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(root.path().join("file.txt")).unwrap(),
         "two\n"
     );
-    let _ = entry;
 }
 #[test]
 fn bounds_ai_diff_by_chars_files_and_lines() {
@@ -520,7 +543,7 @@ fn bounds_ai_diff_by_chars_files_and_lines() {
     assert!(chars.chars().count() <= 24_000);
 }
 #[test]
-fn partial_stage_commit_requires_confirmation_token() {
+fn partial_stage_commit_requires_confirm_partial() {
     let root = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
         Command::new("git")
@@ -549,59 +572,34 @@ fn partial_stage_commit_requires_confirmation_token() {
     assert!(run(&["add", "file.txt"]).status.success());
     std::fs::write(root.path().join("file.txt"), "three\n").unwrap();
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     let error = service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test: partial",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap_err();
-    let token = error
-        .strip_prefix("confirmationRequired:")
-        .unwrap()
-        .to_string();
-    assert!(service
-        .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            "test: partial",
-            Some("wrong"),
-            false,
-        )
-        .is_err());
+    assert_eq!(error, "confirmation required");
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test: partial",
-            Some(&token),
-            false,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
+            true,
         )
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id.clone(),
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test: partial".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test: partial",
+        snapshot.head_oid.clone(),
+        snapshot.index_tree_oid.clone(),
+        false,
     );
-    let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"succeeded\""),
         "frame was: {frame}"
@@ -638,49 +636,170 @@ fn binary_diff_detected_as_fallback_reason() {
     let modified = vec![b'G', b'I', b'F', 0u8, 9u8, 9u8, 9u8];
     std::fs::write(root.path().join("blob.bin"), &modified).unwrap();
     let service = GitService::new();
-    let snapshot = service.status("owner", root.path(), 1).unwrap();
+    let snapshot = service.status(root.path()).unwrap();
     let entry = snapshot
         .entries
         .iter()
         .find(|e| e.display_path == "blob.bin")
         .unwrap();
     let path_bytes = BASE64.decode(&entry.path_bytes_base64).unwrap();
-    let diff = service
-        .diff(
-            &snapshot.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            "changes",
-            &path_bytes,
-            "changes",
-        )
-        .unwrap();
+    let diff = service.diff(root.path(), "changes", &path_bytes).unwrap();
     assert_eq!(diff.fallback_reason.as_deref(), Some("binary"));
 }
 #[test]
 fn rejects_magic_paths() {
-    let service = GitService::new();
     let root = tempfile::tempdir().unwrap();
-    assert!(service
-        .validate_path("missing", "owner", root.path(), 1, b":(glob)*")
-        .is_err());
+    init_repo_with_commit(root.path());
+    std::fs::write(root.path().join("file.txt"), "changed\n").unwrap();
+    let service = GitService::new();
+    let err = service
+        .write(
+            root.path(),
+            &[GitPathIdentity {
+                group: "changes".into(),
+                path_bytes: b":(glob)*".to_vec(),
+                original_path_bytes: None,
+                xy: Some(".M".into()),
+                entry_kind: "ordinary".into(),
+                submodule: None,
+            }],
+            "stage",
+        )
+        .unwrap_err();
+    assert_eq!(err, "stale path");
+    let status = service.status(root.path()).unwrap();
+    let entry = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "file.txt")
+        .unwrap();
+    assert_eq!(entry.xy.as_deref(), Some(".M"));
 }
 #[test]
-fn missing_snapshots_are_rejected_before_path_use() {
-    let service = GitService::new();
+fn write_refuses_a_path_missing_from_status() {
     let root = tempfile::tempdir().unwrap();
-    assert!(service
-        .validate_path("missing", "owner", root.path(), 7, b"file")
-        .is_err());
+    init_repo_with_commit(root.path());
+    let service = GitService::new();
+    let err = service
+        .write(
+            root.path(),
+            &[GitPathIdentity {
+                group: "changes".into(),
+                path_bytes: b"missing.txt".to_vec(),
+                original_path_bytes: None,
+                xy: Some(".M".into()),
+                entry_kind: "ordinary".into(),
+                submodule: None,
+            }],
+            "stage",
+        )
+        .unwrap_err();
+    assert_eq!(err, "stale path");
+    assert!(!root.path().join("missing.txt").exists());
 }
 #[test]
 fn rejects_empty_write_batches() {
     let service = GitService::new();
     let root = tempfile::tempdir().unwrap();
-    assert!(service
-        .write("missing", "owner", root.path(), 1, &[], "stage")
-        .is_err());
+    assert_eq!(
+        service.write(root.path(), &[], "stage").unwrap_err(),
+        "invalid path batch"
+    );
+}
+#[test]
+fn discard_refuses_when_the_path_left_its_group() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    std::fs::write(root.path().join("file.txt"), "changed\n").unwrap();
+    let service = GitService::new();
+    let before = service.status(root.path()).unwrap();
+    let entry = before
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "file.txt")
+        .unwrap();
+    let seen = identity_for(entry, "changes");
+    assert!(Command::new("git")
+        .current_dir(root.path())
+        .args(["add", "file.txt"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(
+        service.write(root.path(), &[seen], "discard").unwrap_err(),
+        "stale path"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("file.txt")).unwrap(),
+        "changed\n"
+    );
+}
+#[test]
+fn prepare_commit_refuses_a_changed_index_or_a_moved_head() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    std::fs::write(root.path().join("file.txt"), "staged\n").unwrap();
+    assert!(Command::new("git")
+        .current_dir(root.path())
+        .args(["add", "file.txt"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let service = GitService::new();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
+    std::fs::write(root.path().join("other.txt"), "x\n").unwrap();
+    assert!(Command::new("git")
+        .current_dir(root.path())
+        .args(["add", "other.txt"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(
+        service
+            .prepare_commit(
+                root.path(),
+                "test",
+                snapshot.head_oid.as_deref(),
+                snapshot.index_tree_oid.as_deref(),
+                false,
+            )
+            .unwrap_err(),
+        "staged changed"
+    );
+
+    let moved = tempfile::tempdir().unwrap();
+    init_repo_with_commit(moved.path());
+    std::fs::write(moved.path().join("file.txt"), "staged\n").unwrap();
+    assert!(Command::new("git")
+        .current_dir(moved.path())
+        .args(["add", "file.txt"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let before = service.prepare_ai_snapshot(moved.path()).unwrap();
+    assert!(Command::new("git")
+        .current_dir(moved.path())
+        .args(["commit", "-m", "moves head"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(
+        service
+            .prepare_commit(
+                moved.path(),
+                "test",
+                before.head_oid.as_deref(),
+                before.index_tree_oid.as_deref(),
+                false,
+            )
+            .unwrap_err(),
+        "staged changed"
+    );
 }
 
 #[test]
@@ -705,17 +824,13 @@ fn detached_commit_captures_snapshot_before_waiting_for_write_slot() {
     std::fs::write(root.path().join("file.txt"), "two\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap();
@@ -723,12 +838,12 @@ fn detached_commit_captures_snapshot_before_waiting_for_write_slot() {
     let guard = slot.lock().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     service.commit_detached(
-        snapshot.snapshot_id,
-        "owner".into(),
         root.path().to_path_buf(),
-        1,
         "req".into(),
         "test".into(),
+        false,
+        snapshot.head_oid.clone(),
+        snapshot.index_tree_oid.clone(),
         Some(Box::new(move |frame| {
             let _ = tx.send(frame);
         })),
@@ -772,34 +887,24 @@ fn detached_commit_keeps_expected_tree_after_workspace_cleanup() {
     std::fs::write(root.path().join("file.txt"), "two\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id,
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test",
+        snapshot.head_oid.clone(),
+        snapshot.index_tree_oid.clone(),
+        false,
     );
-    std::thread::sleep(Duration::from_millis(50));
-    let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"succeeded\""),
         "frame was: {frame}"
@@ -855,33 +960,24 @@ fn commit_failure_preserves_hook_stderr() {
     std::fs::write(root.path().join("file.txt"), "two\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id.clone(),
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test",
+        snapshot.head_oid.clone(),
+        snapshot.index_tree_oid.clone(),
+        false,
     );
-    let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"failed\""),
         "expected failed, got: {frame}"
@@ -940,40 +1036,34 @@ fn commit_detached_rejects_stale_index_after_prepare() {
     std::fs::write(root.path().join("file.txt"), "two\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test: commit",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap();
-    // Mutate the index after prepare_commit but before commit_detached runs,
-    // simulating a concurrent stage that changes the index tree.
+    // Mutate the index after prepare_commit but before the detached commit runs.
     std::fs::write(root.path().join("other.txt"), "x\n").unwrap();
     assert!(run(&["add", "other.txt"]).status.success());
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id.clone(),
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test: commit".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test: commit",
+        snapshot.head_oid,
+        snapshot.index_tree_oid,
+        false,
     );
-    let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"failed\""),
-        "expected stale rejection, got: {frame}"
+        "expected staged-change rejection, got: {frame}"
+    );
+    assert!(
+        frame.contains("staged changed"),
+        "expected staged changed, got: {frame}"
     );
 }
 
@@ -993,33 +1083,25 @@ fn commit_detached_succeeds_for_unborn_repository() {
     std::fs::write(root.path().join("file.txt"), "one\n").unwrap();
     assert!(run(&["add", "file.txt"]).status.success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
+    assert_eq!(snapshot.head_oid, None);
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test: unborn",
-            None,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
             false,
         )
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id.clone(),
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test: unborn".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test: unborn",
+        snapshot.head_oid.clone(),
+        snapshot.index_tree_oid.clone(),
+        false,
     );
-    let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"succeeded\""),
         "expected succeeded for unborn first commit, got: {frame}"
@@ -1146,22 +1228,20 @@ fn log_detail_and_commit_diff_preserve_empty_message_fields() {
     .trim()
     .to_owned();
     let service = GitService::new();
-    let page = service.log("owner", &root, 1, 50, None).unwrap();
+    let page = service.log(&root, 50, None).unwrap();
     assert_eq!(page.commits.len(), 1);
     assert_eq!(page.commits[0].subject, "");
-    let detail = service.log_detail("owner", &root, 1, &root_oid).unwrap();
+    let detail = service.log_detail(&root, &root_oid).unwrap();
     assert_eq!(detail.full_message, "");
     assert_eq!(detail.files[0].path, awkward_name);
     let diff = service
-        .commit_diff("owner", &root, 1, &root_oid, awkward_name.as_bytes())
+        .commit_diff(&root, &root_oid, awkward_name.as_bytes())
         .unwrap();
     assert_eq!(diff.comparison, "commit");
     assert!(diff.raw_patch.contains("+one"));
     let response = serde_json::to_value(&diff).unwrap();
-    assert!(response.get("snapshotId").is_none());
-    assert!(service
-        .commit_diff("owner", &root, 1, &root_oid, b"missing")
-        .is_err());
+    assert!(response.get("comparison").is_some());
+    assert!(service.commit_diff(&root, &root_oid, b"missing").is_err());
 }
 
 #[test]
@@ -1186,9 +1266,7 @@ fn log_detail_trims_git_format_newline_but_preserves_message_body() {
     .unwrap()
     .trim()
     .to_owned();
-    let detail = GitService::new()
-        .log_detail("owner", &root, 1, &oid)
-        .unwrap();
+    let detail = GitService::new().log_detail(&root, &oid).unwrap();
     assert_eq!(detail.full_message, "subject\n\nbody");
     assert!(!detail.full_message.ends_with(['\r', '\n']));
 }
@@ -1219,9 +1297,7 @@ fn log_detail_marks_oversized_message_as_truncated() {
     .unwrap()
     .trim()
     .to_owned();
-    let detail = GitService::new()
-        .log_detail("owner", &root, 1, &oid)
-        .unwrap();
+    let detail = GitService::new().log_detail(&root, &oid).unwrap();
     assert!(detail.message_truncated);
     assert!(detail.full_message.ends_with('…'));
 }
@@ -1254,14 +1330,12 @@ fn log_detail_and_commit_diff_detect_real_rename() {
     .trim()
     .to_owned();
     let service = GitService::new();
-    let detail = service.log_detail("owner", &root, 1, &oid).unwrap();
+    let detail = service.log_detail(&root, &oid).unwrap();
     assert_eq!(detail.files.len(), 1);
     assert!(detail.files[0].status.starts_with('R'));
     assert_eq!(detail.files[0].original_path.as_deref(), Some("old.txt"));
     assert_eq!(detail.files[0].path, "new.txt");
-    let diff = service
-        .commit_diff("owner", &root, 1, &oid, b"new.txt")
-        .unwrap();
+    let diff = service.commit_diff(&root, &oid, b"new.txt").unwrap();
     assert_eq!(diff.fallback_reason.as_deref(), Some("rename"));
 }
 
@@ -1271,18 +1345,16 @@ fn log_paginates_first_parent_and_stops_at_root() {
     let root_oid = test_commit(&root, "root.txt", "root\n", "root");
     let second_oid = test_commit(&root, "second.txt", "second\n", "second");
     let service = GitService::new();
-    let first = service.log("owner", &root, 1, 1, None).unwrap();
+    let first = service.log(&root, 1, None).unwrap();
     assert_eq!(first.commits[0].oid, second_oid);
     assert!(first.has_more);
-    let second = service
-        .log("owner", &root, 1, 1, Some(&second_oid))
-        .unwrap();
+    let second = service.log(&root, 1, Some(&second_oid)).unwrap();
     assert_eq!(second.commits[0].oid, root_oid);
-    let end = service.log("owner", &root, 1, 1, Some(&root_oid)).unwrap();
+    let end = service.log(&root, 1, Some(&root_oid)).unwrap();
     assert!(end.commits.is_empty());
     assert!(!end.has_more);
     let unknown = "0".repeat(40);
-    assert!(service.log("owner", &root, 1, 1, Some(&unknown)).is_err());
+    assert!(service.log(&root, 1, Some(&unknown)).is_err());
 }
 
 #[test]
@@ -1318,7 +1390,7 @@ fn log_detail_and_commit_diff_use_first_parent_for_merges() {
     .trim()
     .to_owned();
     let service = GitService::new();
-    let detail = service.log_detail("owner", &root, 1, &merge_oid).unwrap();
+    let detail = service.log_detail(&root, &merge_oid).unwrap();
     let paths = detail
         .files
         .iter()
@@ -1326,13 +1398,226 @@ fn log_detail_and_commit_diff_use_first_parent_for_merges() {
         .collect::<Vec<_>>();
     assert!(paths.contains(&"side.txt"));
     assert!(!paths.contains(&"main.txt"));
-    let diff = service
-        .commit_diff("owner", &root, 1, &merge_oid, b"side.txt")
-        .unwrap();
+    let diff = service.commit_diff(&root, &merge_oid, b"side.txt").unwrap();
     assert!(diff.raw_patch.contains("+side"));
-    assert!(service
-        .commit_diff("owner", &root, 1, &merge_oid, b"main.txt")
-        .is_err());
+    assert!(service.commit_diff(&root, &merge_oid, b"main.txt").is_err());
+}
+
+#[test]
+fn stage_and_discard_a_path_with_spaces() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    let notes = root.path().join("my notes.md");
+    std::fs::write(&notes, "base\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["add", "--", "my notes.md"]).status.success());
+    assert!(run(&["commit", "-m", "notes"]).status.success());
+    std::fs::write(&notes, "changed\n").unwrap();
+    let service = GitService::new();
+    let status = service.status(root.path()).unwrap();
+    let entry = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "my notes.md")
+        .expect("the row keeps the full path");
+    assert_eq!(
+        BASE64.decode(&entry.path_bytes_base64).unwrap(),
+        b"my notes.md"
+    );
+    service
+        .write(root.path(), &[identity_for(entry, "changes")], "discard")
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "base\n");
+    std::fs::write(&notes, "again\n").unwrap();
+    let status = service.status(root.path()).unwrap();
+    let entry = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "my notes.md")
+        .unwrap();
+    service
+        .write(root.path(), &[identity_for(entry, "changes")], "stage")
+        .unwrap();
+    let staged = service.status(root.path()).unwrap();
+    let entry = staged
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "my notes.md")
+        .unwrap();
+    assert_eq!(entry.xy.as_deref().unwrap().as_bytes()[0], b'M');
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "again\n");
+}
+
+#[test]
+fn discard_of_a_rename_checks_out_the_new_path() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    std::fs::write(root.path().join("old name.md"), "base\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["add", "--", "old name.md"]).status.success());
+    assert!(run(&["commit", "-m", "old"]).status.success());
+    assert!(run(&["mv", "old name.md", "new name.md"]).status.success());
+    std::fs::write(root.path().join("new name.md"), "base\nedited\n").unwrap();
+    let service = GitService::new();
+    let status = service.status(root.path()).unwrap();
+    let entry = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "new name.md")
+        .unwrap_or_else(|| {
+            panic!(
+                "missing rename row: {:?}",
+                status
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.display_path.clone(),
+                            entry.xy.clone(),
+                            entry.entry_kind.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        service.belongs_to_group(entry, "changes"),
+        "xy {:?} kind {}",
+        entry.xy,
+        entry.entry_kind
+    );
+    service
+        .write(root.path(), &[identity_for(entry, "changes")], "discard")
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("new name.md")).unwrap(),
+        "base\n"
+    );
+    assert!(!root.path().join("old name.md").exists());
+}
+
+#[test]
+fn half_staged_and_untracked_diffs_are_their_own_patches() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    std::fs::write(root.path().join("file.txt"), "base\nstaged\n").unwrap();
+    assert!(run(&["add", "--", "file.txt"]).status.success());
+    std::fs::write(root.path().join("file.txt"), "base\nstaged\nworktree\n").unwrap();
+    std::fs::create_dir(root.path().join("notes")).unwrap();
+    std::fs::write(root.path().join("notes").join("a.md"), "inside\n").unwrap();
+    std::fs::write(root.path().join("loose.txt"), "hello\n").unwrap();
+    let service = GitService::new();
+    let status = service.status(root.path()).unwrap();
+    let file = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "file.txt")
+        .unwrap();
+    let path = BASE64.decode(&file.path_bytes_base64).unwrap();
+    let staged = service.diff(root.path(), "staged", &path).unwrap();
+    let changes = service.diff(root.path(), "changes", &path).unwrap();
+    assert!(staged.raw_patch.contains("+staged"), "{}", staged.raw_patch);
+    assert!(
+        !staged.raw_patch.contains("+worktree"),
+        "{}",
+        staged.raw_patch
+    );
+    assert!(
+        changes.raw_patch.contains("+worktree"),
+        "{}",
+        changes.raw_patch
+    );
+    assert!(
+        !changes.raw_patch.contains("+staged"),
+        "{}",
+        changes.raw_patch
+    );
+    assert_ne!(staged.raw_patch, changes.raw_patch);
+    let nested = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path.replace('\\', "/") == "notes/a.md")
+        .expect("a new folder lists its files");
+    let nested_diff = service
+        .diff(
+            root.path(),
+            "untracked",
+            &BASE64.decode(&nested.path_bytes_base64).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        nested_diff.raw_patch.contains("+inside"),
+        "{}",
+        nested_diff.raw_patch
+    );
+    let loose = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "loose.txt")
+        .unwrap();
+    let loose_diff = service
+        .diff(
+            root.path(),
+            "untracked",
+            &BASE64.decode(&loose.path_bytes_base64).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        loose_diff.raw_patch.contains("+hello"),
+        "{}",
+        loose_diff.raw_patch
+    );
+}
+
+#[test]
+fn file_at_head_accepts_double_dots_in_a_name_and_refuses_a_parent() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    std::fs::write(root.path().join("notes..md"), "keep\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["add", "--", "notes..md"]).status.success());
+    assert!(run(&["commit", "-m", "notes"]).status.success());
+    let service = GitService::new();
+    assert_eq!(
+        service.file_at_head(root.path(), b"notes..md").unwrap(),
+        ("keep\n".into(), true, false)
+    );
+    assert_eq!(
+        service.file_at_head(root.path(), b"../x").unwrap_err(),
+        "unauthorized path"
+    );
+    assert_eq!(
+        service.file_at_head(root.path(), b"foo/../x").unwrap_err(),
+        "unauthorized path"
+    );
+    assert!(service.file_at_head(root.path(), b"/etc/passwd").is_err());
+    assert!(service.file_at_head(root.path(), b"").is_err());
+    assert!(service.file_at_head(root.path(), b"a\0b").is_err());
 }
 
 #[test]
@@ -1341,20 +1626,14 @@ fn discard_untracked_uses_clean() {
     init_repo_with_commit(root.path());
     std::fs::write(root.path().join("scratch.txt"), "tmp\n").unwrap();
     let service = GitService::new();
-    let snapshot = service.status("owner", root.path(), 1).unwrap();
+    let snapshot = service.status(root.path()).unwrap();
+    let entry = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "scratch.txt")
+        .unwrap();
     service
-        .write(
-            &snapshot.snapshot_id,
-            "owner",
-            root.path(),
-            1,
-            &[GitPathIdentity {
-                group: "untracked".into(),
-                path_bytes: b"scratch.txt".to_vec(),
-                original_path_bytes: None,
-            }],
-            "discard",
-        )
+        .write(root.path(), &[identity_for(entry, "untracked")], "discard")
         .unwrap();
     assert!(!root.path().join("scratch.txt").exists());
 }
@@ -1501,33 +1780,24 @@ fn amend_rewrites_the_last_commit_message() {
         .status
         .success());
     let service = GitService::new();
-    let snapshot = service
-        .prepare_ai_snapshot("owner", root.path(), 1)
-        .unwrap();
+    let snapshot = service.prepare_ai_snapshot(root.path()).unwrap();
     service
         .prepare_commit(
-            &snapshot.snapshot_id,
-            "owner",
             root.path(),
-            1,
             "test: amend",
-            None,
-            true,
+            snapshot.head_oid.as_deref(),
+            snapshot.index_tree_oid.as_deref(),
+            false,
         )
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    service.commit_detached(
-        snapshot.snapshot_id.clone(),
-        "owner".into(),
-        root.path().to_path_buf(),
-        1,
-        "req".into(),
-        "test: amend".into(),
-        Some(Box::new(move |frame| {
-            let _ = tx.send(frame);
-        })),
+    let frame = finish_commit(
+        &service,
+        root.path(),
+        "test: amend",
+        snapshot.head_oid,
+        snapshot.index_tree_oid,
+        true,
     );
-    let frame = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
     assert!(
         frame.contains("\"status\":\"succeeded\""),
         "frame was: {frame}"
@@ -1646,4 +1916,117 @@ fn removing_a_dirty_worktree_needs_force_and_keeps_the_branch() {
         .status()
         .unwrap();
     assert!(branch.success());
+}
+
+#[test]
+fn a_git_child_that_never_exits_errors_at_the_deadline() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut command = Command::new("git");
+    crate::platform::windows_child::hide_console(&mut command);
+    command
+        .current_dir(std::env::temp_dir())
+        .args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let started = Instant::now();
+    let error = run_git(command, Duration::from_millis(300)).unwrap_err();
+    assert!(
+        error.contains("timed out"),
+        "expected a deadline error, got {error}"
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "deadline took {elapsed:?}"
+    );
+}
+
+#[test]
+fn head_diff_is_staged_and_unstaged_and_works_without_commits() {
+    let root = tempfile::tempdir().unwrap();
+    init_repo_with_commit(root.path());
+    let run = |dir: &std::path::Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    std::fs::write(root.path().join("file.txt"), "base\nstaged\n").unwrap();
+    run(root.path(), &["add", "--", "file.txt"]);
+    std::fs::write(root.path().join("file.txt"), "base\nstaged\nworktree\n").unwrap();
+    let service = GitService::new();
+    let status = service.status(root.path()).unwrap();
+    let file = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "file.txt")
+        .unwrap();
+    let path = BASE64.decode(&file.path_bytes_base64).unwrap();
+    let patch = service.diff(root.path(), "head", &path).unwrap();
+    assert!(patch.raw_patch.contains("+staged"), "{}", patch.raw_patch);
+    assert!(patch.raw_patch.contains("+worktree"), "{}", patch.raw_patch);
+    assert_eq!(
+        service
+            .diff(root.path(), "head", b"missing.txt")
+            .unwrap_err(),
+        "stale path"
+    );
+
+    let fresh = tempfile::tempdir().unwrap();
+    run(fresh.path(), &["init"]);
+    let _ = Command::new("git")
+        .current_dir(fresh.path())
+        .args(["config", "user.name", "Test"])
+        .output();
+    let _ = Command::new("git")
+        .current_dir(fresh.path())
+        .args(["config", "user.email", "test@example.com"])
+        .output();
+    std::fs::write(fresh.path().join("new.txt"), "hello\n").unwrap();
+    run(fresh.path(), &["add", "--", "new.txt"]);
+    std::fs::write(fresh.path().join("loose.txt"), "plain\n").unwrap();
+    let status = service.status(fresh.path()).unwrap();
+    let added = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "new.txt")
+        .unwrap();
+    let added_patch = service
+        .diff(
+            fresh.path(),
+            "head",
+            &BASE64.decode(&added.path_bytes_base64).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        added_patch.raw_patch.contains("+hello"),
+        "{}",
+        added_patch.raw_patch
+    );
+    let loose = status
+        .entries
+        .iter()
+        .find(|entry| entry.display_path == "loose.txt")
+        .unwrap();
+    let loose_patch = service
+        .diff(
+            fresh.path(),
+            "head",
+            &BASE64.decode(&loose.path_bytes_base64).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        loose_patch.raw_patch.contains("+plain"),
+        "{}",
+        loose_patch.raw_patch
+    );
 }

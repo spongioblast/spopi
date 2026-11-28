@@ -3,11 +3,21 @@
 
 import { heldFollowUps, onHeldFollowUps } from "../chat/follow-up-hold.js";
 import { watchTranscript } from "../chat/history-render.js";
+import { mountedLiveStrip } from "../chat/live-strip.js";
+import { mountedPiExitBanner } from "../chat/pi-exit-banner.js";
 import { emptyTranscriptState, reduceSession } from "../chat/transcript-reducer.js";
 import { renderQueuedMessages } from "../composer/queued-messages.js";
 import { paintSessionChrome } from "../composer/session-chrome.js";
+import {
+  openDraftIsEmpty,
+  rekeyOpenDraft,
+  restoreOpenDraft,
+  saveOpenDraft,
+} from "../composer/session-drafts.js";
+import { resetReview } from "../editor/review-pane.js";
 import { uiStore } from "../storage/ui-store.js";
 import { resolveBootstrapTarget } from "../transport/bootstrap-target.js";
+import { flushStreamingMessage } from "../ui/message-renderer.js";
 import {
   clearMissingWorkspace,
   rememberHiddenLocal,
@@ -17,6 +27,8 @@ import { summarizeMessageRoles } from "./session-log.js";
 import { switchSessionTo } from "./switch-session.js";
 import { handOffProjectOnLeave, takeLeftProject } from "./window-project.js";
 import { loadOpenedPage } from "./workspace-actions.js";
+
+const BLOCKING_EXTENSION_UI = new Set(["select", "confirm", "input", "editor"]);
 
 /**
  * @typedef {{ workspaceId: string, sessionId: string, instanceId?: string }} SessionTarget
@@ -31,6 +43,8 @@ import { loadOpenedPage } from "./workspace-actions.js";
  *   setActive: (sessionId: string) => void,
  *   load: (opts?: { quiet?: boolean }) => Promise<unknown>,
  *   setStreaming: (sessionId: string | undefined, streaming: boolean) => void,
+ *   setNeedsInput?: (sessionId: string | undefined, on: boolean) => void,
+ *   rekeyStatus?: (fromId: string, toId: string) => void,
  *   markUnread: (sessionId: string | undefined) => void,
  *   setSessionName: (sessionId: string | undefined, name: unknown) => void,
  *   render?: () => void,
@@ -39,8 +53,21 @@ import { loadOpenedPage } from "./workspace-actions.js";
  * @typedef {{
  *   target: SessionTarget,
  *   snapshotInFlight: boolean,
+ *   snapshotPending?: boolean,
+ *   snapshotEpoch?: number,
+ *   snapshotFollowUp?: boolean,
+ *   replayBufferedFrames?: (sequence: number) => Promise<void> | void,
+ *   clearBufferedFrames?: () => void,
  *   commandCatalog: unknown,
- *   diskHistoryFallback: { sessionId: string, messages: unknown[] } | null,
+ *   diskHistoryFallback: {
+ *     sessionId: string,
+ *     messages: unknown[],
+ *     paged?: boolean,
+ *     messageCount?: number,
+ *     lastEntryId?: string,
+ *     usersBefore?: number,
+ *     turnsBefore?: number,
+ *   } | null,
  *   navigationGeneration: number,
  *   configGatewayTargetReady: boolean,
  *   infoTreeSeq: number,
@@ -55,7 +82,7 @@ import { loadOpenedPage } from "./workspace-actions.js";
  *     request: (cmd: Record<string, unknown>, target: SessionTarget | unknown) => Promise<{
  *       response?: { data?: { commands?: unknown[] } },
  *     }> | unknown,
- *     snapshot: (sessionId: string) => Promise<unknown>,
+ *     snapshot: (sessionId: string, hint?: { messageCount?: number, lastEntryId?: string }) => Promise<unknown>,
  *   },
  *   deliverFollowUp?: (sessionId: string | undefined, target: unknown) => Promise<unknown>,
  *   adapter: {
@@ -66,7 +93,8 @@ import { loadOpenedPage } from "./workspace-actions.js";
  *     readSessionMessages: (
  *       workspaceId: string,
  *       sessionId: string,
- *     ) => Promise<{ messages?: unknown[] } | null | undefined>,
+ *       range?: Record<string, unknown>,
+ *     ) => Promise<{ messages?: unknown[], totalMessages?: number, messageCount?: number, lastEntryId?: string, usersBefore?: number, turnsBefore?: number, totalUsers?: number, totalTurns?: number } | null | undefined>,
  *     workspaceInfo?: (workspaceId: string) => Promise<{ info?: { path?: string } } | null | undefined>,
  *   },
  *   history: History,
@@ -74,6 +102,10 @@ import { loadOpenedPage } from "./workspace-actions.js";
  *   extensionUi: {
  *     setForegroundSession: (sessionId: string, opts?: { flush?: boolean }) => Promise<void> | void,
  *     flushForegroundQueue: () => Promise<void> | void,
+ *     handle?: (target: SessionTarget, request: unknown) => Promise<void> | void,
+ *     hasPending?: (sessionId: string) => boolean,
+ *     setPendingListener?: (listener: (sessionId: string, pending: boolean) => void) => void,
+ *     rekeySession?: (fromId: string, toId: string) => void,
  *   },
  *   input: { focus: () => void },
  *   composerAutoResize: { sync: () => void },
@@ -96,7 +128,6 @@ import { loadOpenedPage } from "./workspace-actions.js";
  *   renderHistory?: (messages: unknown[]) => unknown,
  *   hydrateFromSnapshot: (snapshot: unknown) => Promise<void> | void,
  *   resolveConfigGatewayReady: () => void,
- *   signalConfigGatewayReady: () => void,
  *   cancelQueueItem: (item?: unknown) => void,
  *   reorderQueueItem: (item: unknown, to: number) => void,
  *   syncSessionInfo: () => void,
@@ -131,6 +162,9 @@ import { loadOpenedPage } from "./workspace-actions.js";
  * @param {SessionRuntimeDeps} deps
  */
 export function createSessionRuntime(deps) {
+  deps.extensionUi?.setPendingListener?.((sessionId, pending) => {
+    deps.sidebar?.setNeedsInput?.(sessionId, pending);
+  });
   let state = emptyTranscriptState();
   /** @type {Set<SessionRuntimeSubscriber>} */
   const subscribers = new Set();
@@ -181,6 +215,8 @@ export function createSessionRuntime(deps) {
   }
 
   onHeldFollowUps(() => paintQueue());
+  // Restored held rows are already in memory before the first queue event.
+  paintQueue();
 
   function targetOf() {
     return deps.target;
@@ -218,10 +254,42 @@ export function createSessionRuntime(deps) {
 
   /**
    * @param {import("../chat/transcript-reducer.js").TranscriptMessage[]} messages
+   * @param {unknown} [historyPage]
    */
-  function renderThroughStore(messages) {
-    dispatch({ type: "snapshot", messages });
+  function renderThroughStore(messages, historyPage) {
+    dispatch({ type: "snapshot", messages, historyPage });
     return lastHistoryResult;
+  }
+
+  /**
+   * @param {string} sessionId
+   * @param {{ messages?: unknown[], totalMessages?: number, totalUsers?: number, totalTurns?: number, usersBefore?: number, turnsBefore?: number, messageCount?: number, lastEntryId?: string } | null | undefined} frame
+   */
+  function pageFromDisk(sessionId, frame) {
+    const messages = Array.isArray(frame?.messages) ? frame.messages : [];
+    const paged = typeof frame?.totalMessages === "number";
+    return {
+      sessionId,
+      messages,
+      paged,
+      usersBefore: frame?.usersBefore ?? 0,
+      turnsBefore: frame?.turnsBefore ?? 0,
+      totalMessages: frame?.totalMessages ?? messages.length,
+      totalUsers: frame?.totalUsers ?? 0,
+      totalTurns: frame?.totalTurns ?? 0,
+      messageCount: frame?.messageCount ?? messages.length,
+      lastEntryId: typeof frame?.lastEntryId === "string" ? frame.lastEntryId : "",
+    };
+  }
+
+  function diskSnapshotHint() {
+    const page = deps.diskHistoryFallback;
+    if (!page || page.sessionId !== deps.target?.sessionId) return undefined;
+    if (typeof page.messageCount !== "number") return undefined;
+    return {
+      messageCount: page.messageCount,
+      ...(page.lastEntryId ? { lastEntryId: page.lastEntryId } : {}),
+    };
   }
 
   if (typeof deps.renderHistory === "function") {
@@ -278,14 +346,38 @@ export function createSessionRuntime(deps) {
     );
   }
 
-  async function hydrateSnapshot() {
+  let diskReadySettled = false;
+  /** @type {(value?: unknown) => void} */
+  let resolveDiskReady = () => {};
+  const diskReady = new Promise((resolve) => {
+    resolveDiskReady = resolve;
+  });
+  function finishDiskGate() {
+    if (diskReadySettled) return;
+    diskReadySettled = true;
+    resolveDiskReady();
+  }
+
+  /**
+   * @param {number} [epoch]
+   */
+  async function hydrateSnapshot(epoch = deps.snapshotEpoch ?? 0) {
+    // A connect-time snapshot would pull every entry before the disk tail exists.
+    await diskReady;
     const expectedSessionId = deps.target.sessionId;
-    const snapshot = await deps.runtime.snapshot(expectedSessionId);
-    if (deps.target.sessionId !== expectedSessionId) return;
+    const snapshot = await deps.runtime.snapshot(expectedSessionId, diskSnapshotHint());
+    if (deps.target.sessionId !== expectedSessionId || (deps.snapshotEpoch ?? 0) !== epoch) return;
     await deps.hydrateFromSnapshot(snapshot);
+    // A temporary id can become Pi's id inside the snapshot. That is still this hydrate.
+    if ((deps.snapshotEpoch ?? 0) !== epoch) return;
     deps.configGatewayTargetReady = true;
     deps.resolveConfigGatewayReady();
-    deps.signalConfigGatewayReady();
+    const record = snapshot && typeof snapshot === "object" ? snapshot : {};
+    const sequence =
+      "sequence" in record && typeof record.sequence === "number" ? record.sequence : 0;
+    await deps.replayBufferedFrames?.(sequence);
+    if (deps.snapshotFollowUp) return;
+    if ((deps.snapshotEpoch ?? 0) === epoch) deps.snapshotPending = false;
   }
 
   /**
@@ -305,30 +397,53 @@ export function createSessionRuntime(deps) {
     );
   }
 
+  /**
+   * @param {unknown} error
+   * @returns {string}
+   */
+  function errorText(error) {
+    if (error instanceof Error) return error.message;
+    if (error && typeof error === "object" && "message" in error) {
+      return String(/** @type {{ message: unknown }} */ (error).message);
+    }
+    return String(error);
+  }
+
   async function hydrateSnapshotOnce() {
-    if (deps.snapshotInFlight) return;
+    if (deps.snapshotInFlight) {
+      deps.snapshotPending = true;
+      deps.snapshotFollowUp = true;
+      return;
+    }
+    const epoch = deps.snapshotEpoch ?? 0;
     deps.snapshotInFlight = true;
+    deps.snapshotPending = true;
     try {
-      await hydrateSnapshot();
-    } catch (error) {
-      if (isTransientConnectionError(error)) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : error && typeof error === "object" && "message" in error
-              ? /** @type {{ message: unknown }} */ (error).message
-              : error;
-        console.warn(
-          "[Session] Transient connection error during snapshot; retrying after reconnect:",
-          message,
-        );
-        await deps.adapter.ready();
-        await hydrateSnapshot();
-      } else {
-        throw error;
+      let again = true;
+      while (again && (deps.snapshotEpoch ?? 0) === epoch) {
+        deps.snapshotFollowUp = false;
+        try {
+          await hydrateSnapshot(epoch);
+        } catch (error) {
+          if (!isTransientConnectionError(error) || (deps.snapshotEpoch ?? 0) !== epoch)
+            throw error;
+          console.warn(
+            "[Session] Transient connection error during snapshot; retrying after reconnect:",
+            errorText(error),
+          );
+          await deps.adapter.ready();
+          await hydrateSnapshot(epoch);
+        }
+        again = Boolean(deps.snapshotFollowUp);
       }
+    } catch (error) {
+      if ((deps.snapshotEpoch ?? 0) === epoch) {
+        deps.snapshotPending = false;
+        deps.clearBufferedFrames?.();
+      }
+      throw error;
     } finally {
-      deps.snapshotInFlight = false;
+      if ((deps.snapshotEpoch ?? 0) === epoch) deps.snapshotInFlight = false;
     }
   }
 
@@ -356,6 +471,22 @@ export function createSessionRuntime(deps) {
       nextTarget.workspaceId !== previousTarget.workspaceId ||
       nextTarget.instanceId !== previousTarget.instanceId;
     if (!targetChanged) return;
+    const promotion =
+      sessionChanged &&
+      previousTarget.instanceId === nextTarget.instanceId &&
+      previousTarget.sessionId.startsWith("temporary-") &&
+      !nextTarget.sessionId.startsWith("temporary-");
+    const restoreDraft = sessionChanged ? !promotion : openDraftIsEmpty();
+    if (sessionChanged && promotion) {
+      saveOpenDraft(previousTarget.sessionId);
+      rekeyOpenDraft(previousTarget.sessionId, nextTarget.sessionId);
+      deps.extensionUi?.rekeySession?.(previousTarget.sessionId, nextTarget.sessionId);
+      deps.sidebar?.rekeyStatus?.(previousTarget.sessionId, nextTarget.sessionId);
+    } else if (sessionChanged) saveOpenDraft(previousTarget.sessionId);
+    if (sessionChanged) {
+      mountedLiveStrip()?.hide();
+      mountedPiExitBanner()?.sync(nextTarget.sessionId);
+    }
     deps.configGatewayTargetReady = false;
     if (updateRoute && sessionChanged) {
       deps.replaceTemporarySessionRoute(
@@ -366,14 +497,28 @@ export function createSessionRuntime(deps) {
       );
     }
     deps.target = nextTarget;
-    if (sessionChanged) document.dispatchEvent(new CustomEvent("spopi-session-opened"));
+    // A temporary id promoted to Pi's id is the snapshot already in flight.
+    // Any other target change has to buffer frames until that snapshot lands.
+    if (!promotion) {
+      deps.snapshotEpoch = (deps.snapshotEpoch ?? 0) + 1;
+      deps.snapshotPending = true;
+      deps.snapshotFollowUp = false;
+      deps.snapshotInFlight = false;
+      deps.clearBufferedFrames?.();
+    }
+    if (sessionChanged) {
+      resetReview();
+      document.dispatchEvent(new CustomEvent("spopi-session-opened"));
+    }
     dispatch({ type: "reset" });
-    deps.snapshotInFlight = false;
     deps.todoMirrorPanel.clear();
     deps.extensionWidgets.clear();
     deps.customUiPanel.close({ notifyExtension: false });
     deps.filePreviewFollow.clear();
     deps.assistantMessageStream.reset();
+    // The live node is about to be dropped. Paint the tokens still waiting on a
+    // frame before anything reads the element or the next snapshot replaces it.
+    if (deps.streamingElement instanceof HTMLElement) flushStreamingMessage(deps.streamingElement);
     deps.streamingElement = null;
     deps.streamingStartedAt = null;
     deps.liveProcessGroup = null;
@@ -410,8 +555,34 @@ export function createSessionRuntime(deps) {
       deps.updateComposerThinking(restoredProfile.thinkingLevel);
     }
     void deps.syncComposerWithPi({});
+    if (restoreDraft) restoreOpenDraft(nextTarget.sessionId);
     deps.composerAutoResize.sync();
     await deps.extensionUi.setForegroundSession(deps.target.sessionId, { flush: false });
+  }
+
+  /**
+   * Paint the saved transcript before Pi's snapshot arrives. A newer switch drops the result.
+   * @param {string} sessionId
+   * @param {number} generation
+   */
+  async function loadDiskHistory(sessionId, generation) {
+    const workspaceId = deps.target?.workspaceId;
+    if (!sessionId || sessionId.startsWith("temporary-") || !workspaceId) return;
+    /** @type {{ messages?: unknown[] } | null} */
+    let diskResult = null;
+    try {
+      diskResult =
+        (await deps.data.readSessionMessages(workspaceId, sessionId, { tail: true })) ?? null;
+    } catch {
+      diskResult = null;
+    }
+    if (generation !== deps.navigationGeneration || deps.target?.sessionId !== sessionId) return;
+    const page = pageFromDisk(sessionId, diskResult);
+    const messages = /** @type {import("../chat/transcript-reducer.js").TranscriptMessage[]} */ (
+      page.messages
+    );
+    deps.diskHistoryFallback = page.paged || messages.length > 0 ? page : null;
+    if (messages.length > 0) renderThroughStore(messages, page);
   }
 
   /**
@@ -432,14 +603,11 @@ export function createSessionRuntime(deps) {
         setDiskHistoryFallback: () => {
           deps.diskHistoryFallback = null;
         },
-        renderHistory: renderThroughStore,
-        convNav: deps.convNav,
+        loadDiskHistory,
         adoptTarget,
         history: deps.history,
-        getSidebar: () => deps.sidebar,
-        extensionUi: deps.extensionUi,
         runtime: deps.runtime,
-        hydrateFromSnapshot: deps.hydrateFromSnapshot,
+        hydrateSnapshotOnce,
       }),
     );
   }
@@ -497,18 +665,16 @@ export function createSessionRuntime(deps) {
       });
       if (!deps.target.sessionId.startsWith("temporary-")) {
         const diskResult = await deps.data
-          .readSessionMessages(deps.target.workspaceId, deps.target.sessionId)
+          .readSessionMessages(deps.target.workspaceId, deps.target.sessionId, { tail: true })
           .catch(
             /** @param {unknown} error */ (error) => {
               console.warn("[spopi] session load: initial disk history failed", error);
               return null;
             },
           );
-        const diskMessages = diskResult?.messages ?? [];
-        deps.diskHistoryFallback =
-          diskMessages.length > 0
-            ? { sessionId: deps.target.sessionId, messages: diskMessages }
-            : null;
+        const diskPage = pageFromDisk(deps.target.sessionId, diskResult);
+        const diskMessages = diskPage.messages;
+        deps.diskHistoryFallback = diskPage.paged || diskMessages.length > 0 ? diskPage : null;
         console.info("[spopi] session load: initial disk fallback updated", {
           sessionId: deps.target.sessionId,
           messageCount: diskMessages.length,
@@ -520,6 +686,7 @@ export function createSessionRuntime(deps) {
             /** @type {import("../chat/transcript-reducer.js").TranscriptMessage[]} */ (
               diskMessages
             ),
+            diskPage,
           );
           deps.convNav.rebuild();
           console.info("[spopi] session load: initial disk history rendered", {
@@ -537,6 +704,7 @@ export function createSessionRuntime(deps) {
           sessionId: deps.target.sessionId,
         });
       }
+      finishDiskGate();
       // On a phone, focus opens the keyboard over the conversation the page just loaded.
       if (document.body.dataset.layout !== "phone") deps.input.focus();
       const snapshotStartedAt = performance.now();
@@ -571,6 +739,7 @@ export function createSessionRuntime(deps) {
         ),
       ]);
     } catch (error) {
+      finishDiskGate();
       deps.showError(error);
     }
   }
@@ -578,7 +747,14 @@ export function createSessionRuntime(deps) {
   /**
    * @param {{
    *   target?: SessionTarget,
-   *   event?: { type?: string, aborted?: boolean, message?: { role?: string }, name?: unknown },
+   *   event?: {
+   *     type?: string,
+   *     method?: string,
+   *     aborted?: boolean,
+   *     message?: { role?: string },
+   *     name?: unknown,
+   *     sessionId?: string,
+   *   },
    * }} frame
    */
   async function handleBackgroundRuntimeEvent(frame) {
@@ -594,8 +770,10 @@ export function createSessionRuntime(deps) {
         deps.sidebar?.markUnread(sessionId);
         break;
       case "agent_end":
-        deps.sidebar?.setStreaming(sessionId, false);
         deps.sidebar?.markUnread(sessionId);
+        break;
+      case "runtime_closed":
+        deps.sidebar?.setStreaming(sessionId, false);
         break;
       case "message_end":
         if (frame.event.message?.role === "assistant") deps.sidebar?.markUnread(sessionId);
@@ -603,6 +781,31 @@ export function createSessionRuntime(deps) {
       case "session_info_changed":
         deps.sidebar?.setSessionName(sessionId, frame.event.name);
         break;
+      case "session_bound": {
+        const fromId = frame.target?.sessionId;
+        const toId = frame.event.sessionId;
+        if (typeof fromId === "string" && typeof toId === "string" && fromId !== toId) {
+          rekeyOpenDraft(fromId, toId);
+          deps.extensionUi?.rekeySession?.(fromId, toId);
+          deps.sidebar?.rekeyStatus?.(fromId, toId);
+        }
+        break;
+      }
+      case "extension_ui_request": {
+        const method = frame.event.method;
+        const id = frame.target?.sessionId;
+        if (
+          typeof method !== "string" ||
+          !BLOCKING_EXTENSION_UI.has(method) ||
+          !frame.target ||
+          !id
+        ) {
+          break;
+        }
+        await deps.extensionUi.handle?.(frame.target, frame.event);
+        deps.sidebar?.setNeedsInput?.(id, deps.extensionUi.hasPending?.(id) === true);
+        break;
+      }
     }
   }
 

@@ -5,7 +5,7 @@
 use super::set_press_and_hold_enabled;
 use super::{
     choose_latest_existing_boot_target, find_latest_session_boot_target, resolve_static_dir,
-    select_fresh_startup_target,
+    select_startup_target, ResumeSession,
 };
 use crate::data::app_paths::resolve_app_data_dir;
 use crate::data::metadata_store::MetadataStore;
@@ -66,33 +66,53 @@ fn debug_build_prefers_workspace_public_over_bundled_copy() {
 }
 
 #[test]
-fn keeps_the_latest_workspace_but_never_resumes_its_session_on_app_start() {
+fn resumes_the_latest_session_in_its_workspace_on_app_start() {
     let workspace = unique_temp_dir("startup-ws");
     fs::create_dir_all(&workspace).unwrap();
     let cwd = workspace.to_string_lossy().into_owned();
-    let selected = select_fresh_startup_target(
+    let selected = select_startup_target(
         Some((cwd.clone(), "/sessions/old-session.jsonl".to_string())),
+        |path| {
+            assert_eq!(path, std::path::Path::new("/sessions/old-session.jsonl"));
+            Some("session-1".to_string())
+        },
         || panic!("no-project folder must not be created when a workspace exists"),
     );
-    assert_eq!(selected, (cwd, None));
+    assert_eq!(
+        selected,
+        (
+            cwd.clone(),
+            Some(ResumeSession {
+                id: "session-1".to_string(),
+                path: "/sessions/old-session.jsonl".to_string(),
+            })
+        )
+    );
+    let unreadable = select_startup_target(
+        Some((cwd.clone(), "/sessions/broken.jsonl".to_string())),
+        |_| None,
+        || panic!("no-project folder must not be created when a workspace exists"),
+    );
+    assert_eq!(unreadable, (cwd, None));
     let _ = fs::remove_dir_all(workspace);
 }
 
 #[test]
 fn uses_the_no_project_folder_when_latest_session_workspace_is_gone() {
-    let selected = select_fresh_startup_target(
+    let selected = select_startup_target(
         Some((
             "/definitely-missing-spopi-workspace/does-not-exist".to_string(),
             "/sessions/old-session.jsonl".to_string(),
         )),
+        |_| panic!("a session in a missing workspace must not be resumed"),
         || "/home/user/SPOPI/2026-09-27-1135".to_string(),
     );
     assert_eq!(
         selected,
         ("/home/user/SPOPI/2026-09-27-1135".to_string(), None)
     );
-    let none = select_fresh_startup_target(None, || "/home/user/SPOPI/x".to_string());
-    assert_eq!(none.0, "/home/user/SPOPI/x");
+    let none = select_startup_target(None, |_| None, || "/home/user/SPOPI/x".to_string());
+    assert_eq!(none, ("/home/user/SPOPI/x".to_string(), None));
 }
 
 #[test]

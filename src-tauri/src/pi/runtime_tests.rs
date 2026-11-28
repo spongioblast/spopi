@@ -2,7 +2,7 @@
 // ABOUTME: The module under test is pi::runtime; idle and standby tests sit beside their files.
 
 use super::PiRuntime;
-use crate::pi::coordinator::RuntimeTarget;
+use crate::pi::coordinator::{RuntimeState, RuntimeTarget};
 use serde_json::json;
 use std::time::Duration;
 
@@ -176,7 +176,15 @@ async fn binds_a_temporary_session_once_and_routes_future_events_to_the_formal_t
         .unwrap();
     let event = events.recv().await.unwrap();
     assert_eq!(event.target, formal);
-    assert_eq!(manager.target_for_session_id("session-a"), Some(formal));
+    assert_eq!(
+        manager.target_for_session_id("session-a"),
+        Some(formal.clone())
+    );
+
+    // A second snapshot still holds the temporary id. Binding again is the
+    // same adoption, not a conflicting client.
+    let again = manager.bind_session_id(&temporary, "session-a").unwrap();
+    assert_eq!(again, formal);
 }
 
 #[tokio::test]
@@ -217,4 +225,87 @@ async fn rebinds_a_formal_session_after_an_in_place_fork_and_routes_future_event
         .unwrap();
     let event = events.recv().await.unwrap();
     assert_eq!(event.target, forked);
+}
+
+#[tokio::test]
+async fn stays_working_through_agent_end_until_agent_settled() {
+    let manager = PiRuntime::in_memory(8);
+    let target = RuntimeTarget::new("workspace-a", "session-a", "instance-a");
+    let mut events = manager.subscribe();
+    let mut fake = manager.register_in_memory(target.clone()).unwrap();
+
+    fake.write_frame(json!({ "type": "agent_start" }))
+        .await
+        .unwrap();
+    events.recv().await.unwrap();
+    assert_eq!(
+        manager.snapshot(&target).unwrap().state,
+        RuntimeState::Working
+    );
+
+    fake.write_frame(json!({ "type": "agent_end" }))
+        .await
+        .unwrap();
+    let ended = events.recv().await.unwrap();
+    assert_eq!(ended.event["type"], "agent_end");
+    assert_eq!(
+        manager.snapshot(&target).unwrap().state,
+        RuntimeState::Working
+    );
+
+    fake.write_frame(json!({ "type": "agent_settled" }))
+        .await
+        .unwrap();
+    let settled = events.recv().await.unwrap();
+    assert_eq!(settled.event["type"], "agent_settled");
+    assert_eq!(manager.snapshot(&target).unwrap().state, RuntimeState::Idle);
+}
+
+#[tokio::test]
+async fn emits_runtime_closed_when_the_rpc_stream_closes_mid_run() {
+    let manager = PiRuntime::in_memory(8);
+    let target = RuntimeTarget::new("workspace-a", "session-a", "instance-a");
+    let mut events = manager.subscribe();
+    let mut fake = manager.register_in_memory(target.clone()).unwrap();
+
+    fake.write_frame(json!({ "type": "agent_start" }))
+        .await
+        .unwrap();
+    events.recv().await.unwrap();
+    drop(fake);
+
+    let closed = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .expect("closed RPC stream should emit runtime_closed")
+        .expect("runtime event");
+    assert_eq!(closed.target, target);
+    assert_eq!(closed.event["type"], "runtime_closed");
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while manager.target_for_session_id("session-a").is_some()
+            || !manager.statuses().unwrap().is_empty()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("closed RPC stream should unregister its runtime");
+}
+
+#[tokio::test]
+async fn does_not_emit_runtime_closed_when_an_idle_stream_closes() {
+    let manager = PiRuntime::in_memory(8);
+    let target = RuntimeTarget::new("workspace-a", "session-a", "instance-a");
+    let mut events = manager.subscribe();
+    let fake = manager.register_in_memory(target).unwrap();
+    drop(fake);
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !manager.statuses().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("idle close should unregister its runtime");
+    assert!(events.try_recv().is_err());
 }

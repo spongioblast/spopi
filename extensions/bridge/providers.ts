@@ -14,6 +14,7 @@ import {
   testProviderConnectivity,
 } from "../custom-provider-probe";
 import { configureOneModel } from "../provider-model-setup";
+import { readJsonFile } from "./json-file";
 import {
   asProviderProtocol,
   configTools,
@@ -30,7 +31,7 @@ import type { BridgeHandlers } from "./types";
 function readModelsJson(): ModelsJsonDocument {
   if (!fs.existsSync(modelsConfigPath())) return { providers: {} };
   try {
-    const parsed = JSON.parse(fs.readFileSync(modelsConfigPath(), "utf8"));
+    const parsed = readJsonFile(modelsConfigPath());
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as ModelsJsonDocument)
       : { providers: {} };

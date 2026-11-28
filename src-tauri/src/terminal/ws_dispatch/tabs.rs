@@ -66,12 +66,14 @@ impl TerminalManager {
                     "profileId": t.profile_id,
                     "label": label_for_profile(&t.profile_id),
                     "running": t.running,
+                    "busy": false,
                 })
             })
             .collect()
     }
 
     fn live_tab_descriptors(&self, descriptors: &[TerminalDescriptor]) -> Vec<Value> {
+        let busy = self.busy_terminal_ids();
         let outputs = recover_lock(&self.inner.outputs);
         descriptors
             .iter()
@@ -88,6 +90,7 @@ impl TerminalManager {
                     "checkpoint": output.and_then(|o| o.checkpoint()).map(|b| BASE64.encode(b)),
                     "checkpointWatermark": output.map(|o| o.checkpoint_watermark()).unwrap_or(0),
                     "historyGap": output.map(|o| o.history_gap()).unwrap_or(false),
+                    "busy": busy.contains(&d.terminal_id),
                     "journal": output.and_then(|o| {
                         let wm = o.checkpoint_watermark();
                         o.journal_from(wm).map(|batch| json!({

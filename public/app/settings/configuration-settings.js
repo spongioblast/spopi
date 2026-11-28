@@ -315,9 +315,23 @@ function configurationSettingsRefs(root) {
  *   saveBtn: HTMLButtonElement | null | undefined,
  *   readOp: string,
  *   writeOp: string,
+ *   params?: Record<string, unknown>,
+ *   validate?: (content: string) => string | null,
+ *   onLoaded?: (payload: Record<string, unknown>) => void,
  * }} options
  */
-function wireFileEditor({ configGateway, pathEl, textareaEl, errorEl, saveBtn, readOp, writeOp }) {
+export function createFileEditor({
+  configGateway,
+  pathEl,
+  textareaEl,
+  errorEl,
+  saveBtn,
+  readOp,
+  writeOp,
+  params,
+  validate,
+  onLoaded,
+}) {
   async function load() {
     if (!textareaEl) return;
     errorEl?.classList.add("hidden");
@@ -327,7 +341,9 @@ function wireFileEditor({ configGateway, pathEl, textareaEl, errorEl, saveBtn, r
       pathEl.title = "";
     }
     try {
-      const data = await configGateway.call(readOp);
+      const data = params
+        ? await configGateway.call(readOp, params)
+        : await configGateway.call(readOp);
       if (!data?.ok) throw new Error(data?.error || "Failed to load file");
       const payload = data.data ?? {};
       textareaEl.value = payload.content == null ? "" : String(payload.content);
@@ -336,6 +352,7 @@ function wireFileEditor({ configGateway, pathEl, textareaEl, errorEl, saveBtn, r
         pathEl.textContent = filePath;
         pathEl.title = filePath;
       }
+      onLoaded?.(payload);
     } catch (e) {
       if (pathEl) pathEl.textContent = "";
       if (errorEl) {
@@ -348,9 +365,16 @@ function wireFileEditor({ configGateway, pathEl, textareaEl, errorEl, saveBtn, r
     if (!textareaEl) return;
     clearSettingsSaveMessage(errorEl);
     const content = textareaEl.value;
+    if (validate) {
+      const problem = validate(content);
+      if (problem) {
+        showSettingsSaveError(errorEl, problem);
+        return;
+      }
+    }
     setSettingsSaveButtonSaving(saveBtn, true);
     try {
-      const data = await configGateway.call(writeOp, { content });
+      const data = await configGateway.call(writeOp, params ? { ...params, content } : { content });
       if (!data?.ok) throw new Error(data?.error || "Failed to save file");
       showSettingsSaveSuccess(errorEl);
     } catch (e) {
@@ -464,7 +488,7 @@ export function mountSettingsConfig({ configGateway, refs } = {}) {
     }
   });
 
-  const agentsMdEditor = wireFileEditor({
+  const agentsMdEditor = createFileEditor({
     configGateway: gateway,
     pathEl: page.agentsPath,
     textareaEl: page.agentsTextarea,
@@ -473,7 +497,7 @@ export function mountSettingsConfig({ configGateway, refs } = {}) {
     readOp: "read_agents_md",
     writeOp: "write_agents_md",
   });
-  const appendSystemMdEditor = wireFileEditor({
+  const appendSystemMdEditor = createFileEditor({
     configGateway: gateway,
     pathEl: page.appendPath,
     textareaEl: page.appendTextarea,

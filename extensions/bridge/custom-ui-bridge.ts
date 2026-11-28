@@ -35,7 +35,7 @@ const ESCAPE = String.fromCharCode(27);
 
 /** Structural subset of pi-tui's `Component` that a custom overlay must satisfy. */
 type OverlayComponent = {
-  render(width: number): string[];
+  render(width: number): readonly string[];
   handleInput?(data: string): void;
   dispose?(): void;
 };
@@ -93,7 +93,7 @@ export function registerCustomUiBridge(pi: ExtensionAPI, options?: { enabled?: b
     ui.notify(JSON.stringify({ __spopiCustomUi: payload }), "info");
   };
 
-  const renderPanel = (panel: Panel): string[] => {
+  const renderPanel = (panel: Panel): readonly string[] => {
     try {
       return panel.component.render(panel.width) ?? [];
     } catch (error) {

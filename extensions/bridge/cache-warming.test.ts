@@ -32,6 +32,24 @@ describe("cache warming", () => {
     ).toBe("idle");
   });
 
+  it("reads a missing or unknown value as Pi's default, idle", async () => {
+    const home = mkdtempSync(join(tmpdir(), "spopi-warm-"));
+    homes.push(home);
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.PI_CODING_AGENT_DIR = join(home, ".pi", "agent");
+    vi.resetModules();
+    const { readCacheWarming } = await import("./cache-warming.ts");
+    mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+    writeFileSync(join(home, ".pi", "agent", "settings.json"), "{}\n");
+    expect(readCacheWarming().mode).toBe("idle");
+    writeFileSync(
+      join(home, ".pi", "agent", "settings.json"),
+      JSON.stringify({ cacheWarming: "sometimes" }),
+    );
+    expect(readCacheWarming().mode).toBe("idle");
+  });
+
   it("sets the mode through SettingsManager", async () => {
     const { applyCacheWarmingMode } = await import("./cache-warming.ts");
     const manager = { setCacheWarmingMode: vi.fn() };

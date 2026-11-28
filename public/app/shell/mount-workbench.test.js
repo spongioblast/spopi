@@ -3,7 +3,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FIRST_RUN_KEY } from "../packages/packages-recommended.js";
 import { createSpopiWorkbench } from "./mount-workbench.js";
-import { paintStatusFooter } from "./status-footer.js";
 
 function mountDom() {
   document.body.innerHTML = `
@@ -92,15 +91,15 @@ describe("createSpopiWorkbench contracts", () => {
         packages = [...packages, { source, packageName: source.replace(/^npm:/, "") }];
       },
     });
-    const button = document.querySelector("[data-package='@pify/worktree'] button");
+    const button = document.querySelector("[data-package='pi-web-access'] button");
     if (!(button instanceof HTMLButtonElement)) throw new Error("missing install button");
     button.click();
     expect(
-      document.querySelector("[data-package='@pify/worktree'] [role='progressbar']"),
+      document.querySelector("[data-package='pi-web-access'] [role='progressbar']"),
     ).toBeTruthy();
     release?.();
     await vi.waitFor(() => {
-      const card = document.querySelector("[data-package='@pify/worktree']");
+      const card = document.querySelector("[data-package='pi-web-access']");
       expect(card?.classList.contains("is-installed")).toBe(true);
       expect(card?.querySelector("[role='progressbar']")).toBeNull();
     });
@@ -114,11 +113,11 @@ describe("createSpopiWorkbench contracts", () => {
         throw new Error("npm is not installed");
       },
     });
-    const button = document.querySelector("[data-package='@pify/worktree'] button");
+    const button = document.querySelector("[data-package='pi-web-access'] button");
     if (!(button instanceof HTMLButtonElement)) throw new Error("missing install button");
     button.click();
     await vi.waitFor(() => {
-      const card = document.querySelector("[data-package='@pify/worktree']");
+      const card = document.querySelector("[data-package='pi-web-access']");
       expect(card?.querySelector(".pkg-install-error")?.textContent).toBe("npm is not installed");
       expect(card?.querySelector("button")?.disabled).toBe(false);
     });
@@ -203,17 +202,5 @@ describe("createSpopiWorkbench contracts", () => {
     workbench.updateDockStatus({ tokPerSec: 40, ttftMs: 210, cachePct: 80, kvPct: 12 });
     expect(document.getElementById("dock-status")?.textContent).toContain("40 t/s");
     expect(document.getElementById("header-metrics")?.textContent).toContain("40 t/s");
-  });
-
-  it("shows pi-lens-lsp in the Problems header instead of the dock strip", () => {
-    mountDom();
-    startWorkbench({});
-    paintStatusFooter({ build: "running", "pi-lens-lsp": "LSP Inactive" });
-    const strip = document.querySelector(".spopi-dock-statuses");
-    expect(strip?.querySelector('[data-status-key="build"]')).not.toBeNull();
-    expect(strip?.querySelector('[data-status-key="pi-lens-lsp"]')).toBeNull();
-    const header = document.querySelector("#spopi-dock-problems .problems-language-status");
-    expect(header?.hidden).toBe(false);
-    expect(header?.textContent).toBe("dock.languageServers.none");
   });
 });

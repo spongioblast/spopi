@@ -16,6 +16,9 @@ use tokio::sync::broadcast;
 /// Status, widget, and title updates describe current state, so a reconnecting client
 /// only needs the newest one per key. Notices and editor text are one-off and are not kept.
 const UI_STATE_METHODS: [&str; 3] = ["setStatus", "setWidget", "setTitle"];
+/// `get_entries` answers with the whole session in one line, base64 images included, and a
+/// screenshot-heavy chat passes 60 MB. A dropped frame leaves its request waiting for a timeout.
+const MAX_RPC_FRAME_BYTES: usize = 512 * 1024 * 1024;
 const UI_ONE_OFF_METHODS: [&str; 2] = ["notify", "set_editor_text"];
 
 fn ui_method(event: &Value) -> &str {
@@ -136,7 +139,7 @@ impl PiRuntime {
             .spawn()
             .map_err(|error| format!("Cannot start embedded Pi native RPC process: {error}"))?;
         crate::pi::child_supervision::record_runtime(child.id());
-        let (bridge, mut process) = PiRpcBridge::attach(child, 16 * 1024 * 1024)?;
+        let (bridge, mut process) = PiRpcBridge::attach(child, MAX_RPC_FRAME_BYTES)?;
         // The process is up and waiting. Registering it as idle keeps
         // /health/runtime from staying on a state that never cleared.
         if let Err(error) = self
@@ -216,6 +219,11 @@ impl PiRuntime {
                 let event = match frame {
                     BridgeFrame::Event(event) | BridgeFrame::ExtensionUi(event) => event,
                     BridgeFrame::ProtocolError(message) => {
+                        log::warn!(
+                            "[spopi-host] dropped Pi RPC frame: {message} session={} instance={}",
+                            target.session_id,
+                            target.instance_id
+                        );
                         serde_json::json!({ "type": "protocol_error", "message": message })
                     }
                 };
@@ -227,7 +235,7 @@ impl PiRuntime {
                         Some("agent_start") => {
                             let _ = coordinator.set_state(&target, RuntimeState::Working);
                         }
-                        Some("agent_settled") | Some("agent_end") => {
+                        Some("agent_settled") => {
                             let _ = coordinator.set_state(&target, RuntimeState::Idle);
                             // A finished turn restarts the idle clock so a
                             // background run gets its full grace before reaping.
@@ -499,10 +507,33 @@ fn remove_closed_runtime(inner: &PiRuntimeInner, instance_id: &str) {
         let _ = process.kill();
     }
     let target = runtime.target.lock().ok().map(|target| target.clone());
-    if let Some(target) = target {
-        if let Ok(mut coordinator) = inner.coordinator.lock() {
-            let _ = coordinator.unregister(&target);
-        }
+    // A mid-run exit sends no agent_settled. Tell the window first, or Stop stays.
+    // An idle exit stays quiet: the window is already idle, and settling again
+    // would refresh git and move the review card.
+    let closed = target.as_ref().and_then(|target| {
+        let Ok(mut coordinator) = inner.coordinator.lock() else {
+            return None;
+        };
+        let working = coordinator
+            .snapshot(target)
+            .ok()
+            .is_some_and(|snap| snap.state == RuntimeState::Working);
+        let sequenced = if working {
+            coordinator
+                .emit_event(target, serde_json::json!({ "type": "runtime_closed" }))
+                .ok()
+        } else {
+            None
+        };
+        let _ = coordinator.unregister(target);
+        sequenced
+    });
+    if let Some(sequenced) = closed {
+        let _ = inner.events.send(NativeRuntimeEvent {
+            target: sequenced.target,
+            sequence: sequenced.sequence,
+            event: sequenced.event,
+        });
     }
     if let Ok(mut pending_ui) = inner.pending_ui.lock() {
         pending_ui.remove(instance_id);

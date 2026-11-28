@@ -48,11 +48,15 @@ describe("reduceTranscript", () => {
     expect(reduceTranscript(state, { type: "future_thing" })).toBe(state);
   });
 
-  it("marks the agent working, then idle", () => {
+  it("stays running after agent_end and goes idle only at agent_settled", () => {
     const working = reduceTranscript(emptyTranscriptState(), { type: "agent_start" });
-    expect(working.status.phase).toBe("working");
-    expect(reduceTranscript(working, { type: "agent_settled" }).status.phase).toBe("idle");
-    expect(reduceTranscript(working, { type: "agent_end" }).status.phase).toBe("idle");
+    expect(working.status).toMatchObject({ phase: "working", running: true });
+    const ended = reduceTranscript(working, { type: "agent_end" });
+    expect(ended.status).toMatchObject({ phase: "working", running: true });
+    const settled = reduceTranscript(ended, { type: "agent_settled" });
+    expect(settled.status).toMatchObject({ phase: "idle", running: false });
+    const closed = reduceTranscript(working, { type: "runtime_closed" });
+    expect(closed.status).toMatchObject({ phase: "idle", running: false });
   });
 
   it("assembles a streaming assistant delta", () => {
@@ -248,7 +252,7 @@ describe("reduceSession", () => {
     expect(disk.status.running).toBe(true);
   });
 
-  it("stays running through a retry and a dialog until the agent ends", () => {
+  it("stays running through a retry and a dialog until the agent settles", () => {
     let state = reduceSession(emptyTranscriptState(), {
       type: "rpc",
       event: { type: "agent_start" },
@@ -260,6 +264,8 @@ describe("reduceSession", () => {
     state = reduceSession(state, { type: "rpc", event: { type: "extension_ui_resolved" } });
     expect(state.status.phase).toBe("working");
     state = reduceSession(state, { type: "rpc", event: { type: "agent_end" } });
+    expect(state.status).toMatchObject({ phase: "working", running: true });
+    state = reduceSession(state, { type: "rpc", event: { type: "agent_settled" } });
     expect(state.status).toMatchObject({ phase: "idle", running: false });
   });
 

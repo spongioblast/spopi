@@ -244,7 +244,211 @@ describe("FileTree", () => {
     await settleUntil(() => container.querySelector(".file-tree-empty"));
     expect(container.textContent).toContain("files.empty");
   });
+
+  it("offers new file and new folder on the blank menu and on a row", async () => {
+    const gateway = createFakeGateway(async () => ({
+      entries: [
+        { name: "src", relativePath: "src", kind: "directory" },
+        { name: "a.txt", relativePath: "a.txt", kind: "file" },
+      ],
+    }));
+    const { container, tree } = mountTree(gateway);
+    await tree.load();
+    container.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 4 }),
+    );
+    expect(menuLabels()).toEqual(expect.arrayContaining(["files.newFile", "files.newFolder"]));
+    expect(menuLabels()).not.toContain("files.rename");
+    document.querySelector(".ui-context-menu")?.remove();
+    container
+      .querySelector('[data-path="a.txt"]')
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 20, clientY: 20 }));
+    expect(menuLabels()).toEqual(
+      expect.arrayContaining(["files.newFile", "files.newFolder", "files.rename", "files.delete"]),
+    );
+  });
+
+  it("creates a file from the inline row and selects it after refresh", async () => {
+    let created = false;
+    const gateway = createFakeGateway(async () => ({
+      entries: created
+        ? [
+            { name: "old.txt", relativePath: "old.txt", kind: "file" },
+            { name: "note.txt", relativePath: "note.txt", kind: "file" },
+          ]
+        : [{ name: "old.txt", relativePath: "old.txt", kind: "file" }],
+    }));
+    const ops = fileOps({
+      createEntry: vi.fn(async () => {
+        created = true;
+        return okResponse();
+      }),
+    });
+    const { container, tree } = mountTree(gateway, { fileOps: ops });
+    await tree.load();
+    container.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 4 }),
+    );
+    menuItem("files.newFile").click();
+    const input = container.querySelector(".file-tree-name-input");
+    expect(input).toBeTruthy();
+    input.value = "a/b";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(ops.createEntry).not.toHaveBeenCalled();
+    expect(container.querySelector(".file-tree-op-error")?.textContent).toBe("files.invalidName");
+
+    container.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 4 }),
+    );
+    menuItem("files.newFile").click();
+    const again = container.querySelector(".file-tree-name-input");
+    again.value = "note.txt";
+    again.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(ops.createEntry).not.toHaveBeenCalled();
+    expect(container.querySelector(".file-tree-name-input")).toBeNull();
+
+    container.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 4 }),
+    );
+    menuItem("files.newFile").click();
+    const typing = container.querySelector(".file-tree-name-input");
+    typing.value = "note.txt";
+    typing.dispatchEvent(new FocusEvent("blur"));
+    expect(ops.createEntry).not.toHaveBeenCalled();
+
+    container.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 4 }),
+    );
+    menuItem("files.newFile").click();
+    const ready = container.querySelector(".file-tree-name-input");
+    ready.value = "note.txt";
+    ready.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settleUntil(() =>
+      container.querySelector('[data-path="note.txt"][aria-selected="true"]'),
+    );
+    expect(ops.createEntry).toHaveBeenCalledWith("workspace-a", "note.txt", "file");
+    expect(container.querySelector('[aria-selected="true"]')?.getAttribute("data-path")).toBe(
+      "note.txt",
+    );
+  });
+
+  it("renames with F2, keeps the folder open, and confirms Delete", async () => {
+    let renamed = false;
+    const gateway = createFakeGateway(async (_id, path) => {
+      if (!renamed) {
+        if (path === "")
+          return { entries: [{ name: "src", relativePath: "src", kind: "directory" }] };
+        if (path === "src")
+          return { entries: [{ name: "a.js", relativePath: "src/a.js", kind: "file" }] };
+        return { entries: [] };
+      }
+      if (path === "")
+        return { entries: [{ name: "lib", relativePath: "lib", kind: "directory" }] };
+      if (path === "lib")
+        return { entries: [{ name: "a.js", relativePath: "lib/a.js", kind: "file" }] };
+      return { entries: [] };
+    });
+    const ops = fileOps({
+      renameEntry: vi.fn(async () => {
+        renamed = true;
+        return okResponse();
+      }),
+    });
+    const confirm = vi.fn(async () => false);
+    const { container, tree } = mountTree(gateway, { fileOps: ops, confirm });
+    const renamedEvent = vi.fn();
+    const deletedEvent = vi.fn();
+    container.addEventListener("spopi-file-renamed", renamedEvent);
+    container.addEventListener("spopi-file-deleted", deletedEvent);
+    await tree.load();
+    container.querySelector('[data-path="src"]').click();
+    await settleUntil(() => container.querySelector('[data-path="src/a.js"]'));
+    container.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+    const input = container.querySelector(".file-tree-name-input");
+    expect(input?.value).toBe("src");
+    input.value = "lib";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settleUntil(() => container.querySelector('[data-path="lib/a.js"]'));
+    expect(ops.renameEntry).toHaveBeenCalledWith("workspace-a", "src", "lib");
+    expect(renamedEvent.mock.calls[0][0].detail).toEqual({ from: "src", to: "lib" });
+    expect(container.querySelector('[data-path="lib"]')?.getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(container.querySelector('[data-path="lib"]')?.getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+
+    container.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    await confirm.mock.results[0].value;
+    expect(ops.deleteEntry).not.toHaveBeenCalled();
+    confirm.mockResolvedValue(true);
+    container.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    await settleUntil(() => ops.deleteEntry.mock.calls.length === 1);
+    expect(ops.deleteEntry).toHaveBeenCalledWith("workspace-a", "lib");
+    expect(deletedEvent.mock.calls[0][0].detail).toEqual({ path: "lib" });
+  });
+
+  it("moves a dragged file onto a folder and refuses a folder dropped into itself", async () => {
+    const gateway = createFakeGateway(async (_id, path) => {
+      if (path === "") {
+        return {
+          entries: [
+            { name: "src", relativePath: "src", kind: "directory" },
+            { name: "a.txt", relativePath: "a.txt", kind: "file" },
+          ],
+        };
+      }
+      return { entries: [{ name: "nested", relativePath: "src/nested", kind: "directory" }] };
+    });
+    const ops = fileOps();
+    const { container, tree } = mountTree(gateway, { fileOps: ops });
+    await tree.load();
+    container.querySelector('[data-path="src"]').click();
+    await settleUntil(() => container.querySelector('[data-path="src/nested"]'));
+    const file = container.querySelector('[data-path="a.txt"]');
+    file.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    container
+      .querySelector('[data-path="src"]')
+      .dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    await settleUntil(() => ops.renameEntry.mock.calls.length === 1);
+    expect(ops.renameEntry).toHaveBeenCalledWith("workspace-a", "a.txt", "src/a.txt");
+
+    ops.renameEntry.mockClear();
+    container
+      .querySelector('[data-path="src"]')
+      .dispatchEvent(new Event("dragstart", { bubbles: true }));
+    container
+      .querySelector('[data-path="src/nested"]')
+      .dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(ops.renameEntry).not.toHaveBeenCalled();
+  });
 });
+
+function okResponse() {
+  return new Response("{}", { status: 200 });
+}
+
+function fileOps(overrides = {}) {
+  return {
+    createEntry: vi.fn(async () => okResponse()),
+    renameEntry: vi.fn(async () => okResponse()),
+    deleteEntry: vi.fn(async () => okResponse()),
+    ...overrides,
+  };
+}
+
+function menuLabels() {
+  return [...document.querySelectorAll(".context-menu-item")].map((node) => node.textContent);
+}
+
+function menuItem(label) {
+  const item = [...document.querySelectorAll(".context-menu-item")].find((node) =>
+    node.textContent?.includes(label),
+  );
+  if (!item) throw new Error(`missing menu item ${label}`);
+  return item;
+}
 
 describe("filesFromGitSnapshot", () => {
   it("maps porcelain v2 entries onto badge codes", () => {

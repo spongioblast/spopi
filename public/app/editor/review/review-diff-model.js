@@ -178,9 +178,40 @@ export function buildDiff(before, after, { context = CONTEXT } = {}) {
   return { add, del, tooLarge: false, hunks: display, gaps };
 }
 
+const GIT_FILE_HEADER = /^(?:--- |\+\+\+ )/;
+const GIT_META_SKIP = /^(?:diff --git |index |similarity index |dissimilarity index )/;
+
+/**
+ * Git patch headers that are not body lines. `---` and `+++` are headers only
+ * before the first hunk; after that they are deletions and additions.
+ * @param {string} line
+ * @returns {"del" | "add" | "skip" | ""}
+ */
+function gitHeaderKind(line) {
+  if (
+    line.startsWith("old mode ") ||
+    line.startsWith("deleted file mode ") ||
+    line.startsWith("rename from ") ||
+    line.startsWith("copy from ")
+  ) {
+    return "del";
+  }
+  if (
+    line.startsWith("new mode ") ||
+    line.startsWith("new file mode ") ||
+    line.startsWith("rename to ") ||
+    line.startsWith("copy to ")
+  ) {
+    return "add";
+  }
+  if (GIT_META_SKIP.test(line)) return "skip";
+  return "";
+}
+
 /**
  * The same model from a unified git patch, for commits where only the patch is known.
  * Gaps between hunks stay folded: the text around them is not in the patch.
+ * Rename and mode headers are body rows only when the patch has no hunk.
  * @param {string} patch
  */
 export function diffFromPatch(patch) {
@@ -190,9 +221,17 @@ export function diffFromPatch(patch) {
   let hunk = null;
   let oldNo = 0;
   let newNo = 0;
+  /** @type {{ kind: "add" | "del", text: string }[]} */
+  const metaRows = [];
   for (const line of String(patch || "")
     .replace(/\r\n/g, "\n")
     .split("\n")) {
+    const header = gitHeaderKind(line);
+    if (header === "del" || header === "add") {
+      metaRows.push({ kind: header, text: line });
+      continue;
+    }
+    if (header === "skip" || (GIT_FILE_HEADER.test(line) && !hunk)) continue;
     const head = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (head) {
       oldNo = Number(head[1]);
@@ -228,6 +267,29 @@ export function diffFromPatch(patch) {
       hunk.original.push(text);
       hunk.proposed.push(text);
     }
+  }
+  if (!hunks.length && metaRows.length) {
+    let metaOld = 1;
+    let metaNew = 1;
+    const rows = metaRows.map((row) => {
+      if (row.kind === "del") return { kind: "del", oldNo: metaOld++, newNo: null, text: row.text };
+      return { kind: "add", oldNo: null, newNo: metaNew++, text: row.text };
+    });
+    hunks.push({
+      oldStart: 1,
+      oldLines: rows.filter((row) => row.kind !== "add").length || 1,
+      newStart: 1,
+      newLines: rows.filter((row) => row.kind !== "del").length || 1,
+      header: metaRows[0]?.text || "",
+      rows,
+      original: rows.filter((row) => row.kind !== "add").map((row) => row.text),
+      proposed: rows.filter((row) => row.kind !== "del").map((row) => row.text),
+      editIds: [],
+      before: [],
+      after: [],
+      atStart: true,
+      atEnd: true,
+    });
   }
   let add = 0;
   let del = 0;

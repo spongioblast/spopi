@@ -4,6 +4,7 @@
 import { onLocaleChange, t } from "../i18n/i18n.js";
 import { generalSettingsRefs } from "../settings/general-settings.js";
 import { sidebarChromeRefs } from "./chrome/sidebar.js";
+import { confirmBeforeRestart } from "./close-guard.js";
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -327,6 +328,14 @@ export function mountAppUpdater({ logger = console } = {}) {
       applyView();
       if (typeof relaunch !== "function") {
         throw new Error("Tauri process plugin is unavailable");
+      }
+      const leave = confirmBeforeRestart();
+      if (leave !== true && !(await leave)) {
+        view = { kind: "available", version: currentUpdate.version };
+        applyView();
+        setSidebarLoading(false);
+        setSidebarVisible(true);
+        return;
       }
       await relaunch();
     } catch (error) {

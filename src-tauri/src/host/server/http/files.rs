@@ -2,7 +2,7 @@
 // ABOUTME: Workspace registration from a path stays on this machine.
 use super::super::auth::trusted_loopback_request;
 use super::super::{api_error, host_data_http_error, HostState};
-use crate::data::{HostDataError, WriteFileResult};
+use crate::data::{FileKind, HostDataError, WriteFileResult};
 use crate::editor::markitdown::{ConversionOutcome, DependencyReason, INPUT_BYTE_CAP};
 use crate::pi::coordinator::RuntimeTarget;
 use axum::body::Body;
@@ -163,36 +163,6 @@ pub(crate) async fn file_mentions(
         .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "serialization_failed"))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct WorkspaceInfoQuery {
-    workspace_id: Option<String>,
-    workspace_path: Option<String>,
-}
-
-pub(crate) async fn workspace_info_handler(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<WorkspaceInfoQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    // The sidebar passes the workspace's on-disk path (projectPath), not
-    // the internal workspace ID. Try both: first by workspace_id (when
-    // available), then fall back to treating workspace_path as the root.
-    let data = state.data.clone();
-    let result = blocking(move || {
-        if let Some(ws_id) = &query.workspace_id {
-            data.workspace_info(ws_id)
-        } else if let Some(ws_path) = &query.workspace_path {
-            data.workspace_info_by_path(ws_path)
-        } else {
-            Err(HostDataError::UnknownWorkspace)
-        }
-    })
-    .await?;
-    serde_json::to_value(result)
-        .map(Json)
-        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "serialization_failed"))
-}
-
 pub(crate) async fn write_file_content(
     State(state): State<Arc<HostState>>,
     Json(body): Json<WriteFileContentRequest>,
@@ -331,4 +301,58 @@ pub(crate) async fn resolve_workspace(
             api_error(status, code)
         })?;
     Ok(Json(json!({ "workspaceId": workspace_id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreateEntryRequest {
+    workspace_id: String,
+    path: String,
+    kind: FileKind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RenameEntryRequest {
+    workspace_id: String,
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeleteEntryRequest {
+    workspace_id: String,
+    path: String,
+}
+
+pub(crate) async fn create_entry(
+    State(state): State<Arc<HostState>>,
+    Json(body): Json<CreateEntryRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let data = state.data.clone();
+    let created =
+        blocking(move || data.create_entry(&body.workspace_id, &body.path, body.kind)).await?;
+    serde_json::to_value(created)
+        .map(Json)
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "serialization_failed"))
+}
+
+pub(crate) async fn rename_entry(
+    State(state): State<Arc<HostState>>,
+    Json(body): Json<RenameEntryRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let data = state.data.clone();
+    let (from, to) =
+        blocking(move || data.rename_entry(&body.workspace_id, &body.from, &body.to)).await?;
+    Ok(Json(json!({ "from": from, "to": to })))
+}
+
+pub(crate) async fn delete_entry(
+    State(state): State<Arc<HostState>>,
+    Json(body): Json<DeleteEntryRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let data = state.data.clone();
+    let path = blocking(move || data.delete_entry(&body.workspace_id, &body.path)).await?;
+    Ok(Json(json!({ "path": path })))
 }

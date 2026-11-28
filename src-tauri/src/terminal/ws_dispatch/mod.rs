@@ -21,6 +21,7 @@ impl TerminalManager {
         let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
             "terminal_list" => self.list(owner, workspace_root),
+            "terminal_busy" => Ok(self.busy_message(owner, workspace_root)),
             "terminal_profiles" => self.profiles(),
             "terminal_create" => self.create(owner, workspace_root, payload),
             "terminal_input" => self.create_input(owner, workspace_root, payload),

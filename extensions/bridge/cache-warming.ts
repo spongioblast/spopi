@@ -11,7 +11,7 @@ const MODES = ["off", "streaming", "idle"] as const;
 type CacheWarming = (typeof MODES)[number];
 
 function modeOf(value: unknown): CacheWarming {
-  return value === "off" || value === "idle" || value === "streaming" ? value : "streaming";
+  return value === "off" || value === "idle" || value === "streaming" ? value : "idle";
 }
 
 export function readCacheWarming() {

@@ -24,7 +24,6 @@ import { renderGitToolbar } from "./git-toolbar.js";
  *   [key: string]: unknown,
  * }} GitEntry
  * @typedef {{
- *   snapshotId?: string,
  *   headState?: string,
  *   headOid?: string,
  *   indexTreeOid?: string,
@@ -51,10 +50,9 @@ import { renderGitToolbar } from "./git-toolbar.js";
  *   [key: string]: unknown,
  * }} GitSnapshot
  * @typedef {{
- *   snapshotId?: string,
  *   headState?: string,
- *   headOid?: string,
- *   indexTreeOid?: string,
+ *   headOid?: string | null,
+ *   indexTreeOid?: string | null,
  * }} GitAiSnapshot
  * @typedef {{
  *   dirs: Map<string, GitTreeNode>,
@@ -64,29 +62,27 @@ import { renderGitToolbar } from "./git-toolbar.js";
  * @typedef {{
  *   command: (payload?: Record<string, unknown>, frameType?: string) => string | null | undefined,
  *   aiCommitMessage: () => string | null | undefined,
- *   commit: (
- *     snapshotId: string,
- *     message: string,
- *     confirmationToken?: string | null,
- *     amend?: boolean,
- *   ) => string | null | undefined,
+ *   commit: (command: {
+ *     message: unknown,
+ *     expectedHeadOid: string | null,
+ *     expectedIndexTreeOid: string | null,
+ *     confirmPartial: boolean,
+ *     amend: boolean,
+ *   }) => string | null | undefined,
  *   push: () => string | null | undefined,
  *   fetch: () => string | null | undefined,
  *   pull: () => string | null | undefined,
  *   init: () => string | null | undefined,
- *   diff: (
- *     snapshotId: string,
- *     group: string,
- *     pathBytesBase64: string,
- *     comparison: string,
- *   ) => string | null | undefined,
+ *   diff: (group: string, pathBytesBase64: string) => string | null | undefined,
  *   write: (
  *     operation: string,
- *     snapshotId: string,
  *     entries: Array<{
  *       group?: string,
  *       pathBytesBase64?: string,
- *       originalPathBytesBase64?: string,
+ *       originalPathBytesBase64?: string | null,
+ *       xy?: string | null,
+ *       entryKind?: string,
+ *       submodule?: string | null,
  *     }>,
  *   ) => string | null | undefined,
  *   log?: (limit: number, before: string | null) => string | null | undefined,
@@ -102,7 +98,7 @@ import { renderGitToolbar } from "./git-toolbar.js";
  * @typedef {{
  *   container?: Element | null,
  *   client?: GitClientLike | null,
- *   onReviewFile?: ((path: string) => void) | null,
+ *   onReviewFile?: ((entry: GitEntry, group: GitGroupName) => void) | null,
  *   onHistoryDiffRequest?: ((requestId: string, descriptor?: unknown) => void) | null,
  *   onStatus?: ((snapshot: GitSnapshot | null | undefined) => void) | null,
  *   fileList?: Element | null,
@@ -126,11 +122,36 @@ function createSectionChevron() {
   return chevron;
 }
 
-// Object-icon rendering for Git entries uses the shared Material file-type
-// vocabulary from `file-type-icons.js`, so the Git tree stays visually
-// consistent with the File Browser and File Preview tabs.
+// Git rows use the same file-type glyphs as the file tree and editor tabs.
 /** @type {GitGroupName[]} */
 const GROUPS = ["staged", "changes", "untracked", "conflicted"];
+
+function notifyGitRepoChanged() {
+  if (typeof document === "undefined") return;
+  document.dispatchEvent(new CustomEvent("spopi-git-repo-changed"));
+}
+
+/**
+ * What a row click sends to Review: the group the row was drawn in, and its path.
+ * @param {GitEntry | null | undefined} entry
+ * @param {string} group
+ */
+export function gitReviewDetail(entry, group) {
+  const xy = String(entry?.xy || "");
+  let status = "M";
+  if (group === "untracked" || entry?.entryKind === "untracked") status = "A";
+  else {
+    const column = group === "staged" ? xy[0] : xy[1] || xy[0];
+    if (column === "D") status = "D";
+    else if (column === "A" || column === "?") status = "A";
+  }
+  return {
+    path: entry?.displayPath || "",
+    group,
+    pathBytesBase64: entry?.pathBytesBase64 || "",
+    status,
+  };
+}
 
 export class GitPanel {
   /**
@@ -187,8 +208,7 @@ export class GitPanel {
     /** @type {GitAiSnapshot | null} */
     this.aiSnapshot = null;
     this.commitMessage = "";
-    /** @type {string | null} */
-    this.pendingConfirmationToken = null;
+    this.pendingConfirmPartial = false;
     /** @type {GitCommitDialog | null} */
     this.commitDialog = null;
     /** @type {string | null} */
@@ -222,22 +242,15 @@ export class GitPanel {
     this.gitMissing = false;
     this.pendingStatusRequestId = null;
     this.historyPanel?.setUnavailable(false);
-    const snapshotId = snapshot?.snapshotId;
     const valid = new Set(
       (snapshot?.entries || []).flatMap((entry) =>
-        this.groupsFor(entry).map((group) => `${snapshotId}:${group}:${entry.pathBytesBase64}`),
+        this.groupsFor(entry).map((group) => this.entryIdentity(group, entry)),
       ),
     );
-    this.selected = new Set(
-      [...this.selected].filter(
-        (identity) =>
-          snapshot &&
-          identity.split(":").slice(0, 2).join(":") === snapshot.snapshotId &&
-          valid.has(identity),
-      ),
-    );
+    this.selected = new Set([...this.selected].filter((identity) => valid.has(identity)));
     this.render();
     this.onStatus?.(snapshot);
+    notifyGitRepoChanged();
   }
   /** @param {string | null | undefined} path */
   setProjectPath(path) {
@@ -253,6 +266,7 @@ export class GitPanel {
     this.pendingStatusRequestId = null;
     this.historyPanel?.setUnavailable(value);
     this.render();
+    notifyGitRepoChanged();
   }
   /** @param {boolean} [value] */
   setGitMissing(value = true) {
@@ -261,6 +275,7 @@ export class GitPanel {
     this.snapshot = null;
     this.pendingStatusRequestId = null;
     this.render();
+    notifyGitRepoChanged();
   }
   _renderSubTabBar() {
     for (const name of /** @type {const} */ (["changes", "history"])) {
@@ -340,9 +355,7 @@ export class GitPanel {
     const selectedEntriesFor = (group) =>
       (snapshot.entries || [])
         .filter((entry) => this.groupsFor(entry).includes(group))
-        .filter((entry) =>
-          this.selected.has(`${snapshot.snapshotId}:${group}:${entry.pathBytesBase64}`),
-        );
+        .filter((entry) => this.selected.has(this.entryIdentity(group, entry)));
     for (const group of GROUPS) {
       const entries = (snapshot.entries || []).filter((entry) =>
         this.groupsFor(entry).includes(group),
@@ -529,9 +542,9 @@ export class GitPanel {
       row.append(icon, label);
       row.setAttribute("aria-label", displayPath);
       row.title = displayPath;
-      const identity = `${snapshot.snapshotId}:${group}:${entry.pathBytesBase64}`;
+      const identity = this.entryIdentity(group, entry);
       // The diff opens in the shared diff tab; conflicted rows open the file instead.
-      const openDiff = () => this.onReviewFile?.(displayPath);
+      const openDiff = () => this.onReviewFile?.(entry, group);
       const rowMount = {
         row,
         group,
@@ -566,6 +579,62 @@ export class GitPanel {
   }
   _createChevron() {
     return createSectionChevron();
+  }
+  /**
+   * The next or previous visible row, in the order on screen, across groups.
+   * Folded groups and folders are skipped. The walk wraps.
+   * @param {string} group
+   * @param {string} pathBytesBase64
+   * @param {number} delta
+   */
+  adjacentEntry(group, pathBytesBase64, delta) {
+    const rows = this.visibleRows();
+    if (!rows.length) return null;
+    const at = rows.findIndex(
+      (row) => row.group === group && (row.entry.pathBytesBase64 || "") === pathBytesBase64,
+    );
+    if (at < 0) return null;
+    const count = rows.length;
+    const index = (((at + delta) % count) + count) % count;
+    const row = rows[index];
+    return row ? gitReviewDetail(row.entry, row.group) : null;
+  }
+  /** @returns {{ group: GitGroupName, entry: GitEntry }[]} */
+  visibleRows() {
+    const snapshot = this.snapshot;
+    if (!snapshot) return [];
+    /** @type {{ group: GitGroupName, entry: GitEntry }[]} */
+    const rows = [];
+    for (const group of GROUPS) {
+      if (this.folded.has(group)) continue;
+      const entries = (snapshot.entries || []).filter((entry) =>
+        this.groupsFor(entry).includes(group),
+      );
+      this.collectVisible(this.buildTree(entries), group, rows);
+    }
+    return rows;
+  }
+  /**
+   * @param {GitTreeNode} node
+   * @param {GitGroupName} group
+   * @param {{ group: GitGroupName, entry: GitEntry }[]} rows
+   */
+  collectVisible(node, group, rows) {
+    for (const child of node.dirs.values()) {
+      const dirKey = `dir:${group}:${child.prefix || ""}`;
+      if (this.folded.has(dirKey)) continue;
+      this.collectVisible(child, group, rows);
+    }
+    for (const entry of node.files) rows.push({ group, entry });
+  }
+  /**
+   * A row stays selected across a status refresh when its group and path are unchanged.
+   * @param {string} group
+   * @param {GitEntry} entry
+   * @returns {string}
+   */
+  entryIdentity(group, entry) {
+    return `${group}:${entry.pathBytesBase64 || ""}`;
   }
   /**
    * @param {GitEntry} entry
@@ -605,8 +674,8 @@ export class GitPanel {
     return gitPanelActions.applyAiFailure.apply(this, args);
   }
   /** @param {...any} args @returns {any} */
-  applyConfirmationToken(...args) {
-    return gitPanelActions.applyConfirmationToken.apply(this, args);
+  applyPartialConfirmation(...args) {
+    return gitPanelActions.applyPartialConfirmation.apply(this, args);
   }
   /** @param {...any} args @returns {any} */
   openCommitDialog(...args) {
@@ -631,6 +700,10 @@ export class GitPanel {
   /** @param {...any} args @returns {any} */
   applyCommitFailure(...args) {
     return gitPanelActions.applyCommitFailure.apply(this, args);
+  }
+  /** @param {...any} args @returns {any} */
+  noteStagedChanged(...args) {
+    return gitPanelActions.noteStagedChanged.apply(this, args);
   }
   /** @param {...any} args @returns {any} */
   submitCommit(...args) {

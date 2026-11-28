@@ -1,4 +1,4 @@
-// ABOUTME: Runs one install at a time for the browser, Node, or Surf.
+// ABOUTME: Runs one install at a time for the browser or Node.
 // ABOUTME: Each job keeps the last 200 output lines and can be cancelled.
 
 use std::collections::{HashMap, VecDeque};
@@ -14,15 +14,12 @@ use tokio::sync::Notify;
 
 use super::agent_browser::bundled_agent_browser;
 use super::exec::resolve_executable;
-use crate::pi::launch::PiLaunchResolver;
-
 const LINE_CAP: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobKind {
     Browser,
     Node,
-    Surf,
 }
 
 impl JobKind {
@@ -30,7 +27,6 @@ impl JobKind {
         match value {
             "browser" => Some(Self::Browser),
             "node" => Some(Self::Node),
-            "surf" => Some(Self::Surf),
             _ => None,
         }
     }
@@ -39,7 +35,6 @@ impl JobKind {
         match self {
             Self::Browser => "browser",
             Self::Node => "node",
-            Self::Surf => "surf",
         }
     }
 }
@@ -199,16 +194,6 @@ pub fn command_for(kind: JobKind, static_dir: &Path) -> Result<JobWork, String> 
             .into())
         }
         JobKind::Node => node_work(&path_env),
-        JobKind::Surf => {
-            let program = PiLaunchResolver::new(static_dir.to_path_buf()).resolve_bundled_pi()?;
-            Ok(JobCommand {
-                program,
-                args: vec!["install".into(), "npm:surf-cli".into()],
-                timeout: Duration::from_secs(5 * 60),
-                path_env: Some(path_env),
-            }
-            .into())
-        }
     }
 }
 
@@ -522,12 +507,12 @@ mod tests {
     #[tokio::test]
     async fn a_second_start_returns_the_running_job() {
         let jobs = DependencyJobs::new();
-        let first = jobs.start(JobKind::Surf, slow_command()).await;
-        let second = jobs.start(JobKind::Surf, slow_command()).await;
+        let first = jobs.start(JobKind::Browser, slow_command()).await;
+        let second = jobs.start(JobKind::Browser, slow_command()).await;
         assert_eq!(first.started_ms, second.started_ms);
         assert_eq!(second.state, "running");
-        assert!(jobs.cancel(JobKind::Surf));
-        let _ = wait_until(|| jobs.snapshot(JobKind::Surf)).await;
+        assert!(jobs.cancel(JobKind::Browser));
+        let _ = wait_until(|| jobs.snapshot(JobKind::Browser)).await;
     }
 
     #[cfg(target_os = "linux")]

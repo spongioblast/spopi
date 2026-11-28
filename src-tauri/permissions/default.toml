@@ -33,6 +33,32 @@ commands.allow = ["show_task_completion_notification"]
 identifier = "allow-retry-startup"
 description = "Allow retrying native runtime startup from the bootstrap error window."
 commands.allow = ["retry_startup"]
+
+[[permission]]
+identifier = "allow-set-close-risk"
+description = "Allow reporting how many dirty files and busy terminals this window has."
+commands.allow = ["set_close_risk"]
+
+[[permission]]
+identifier = "allow-ack-close-request"
+description = "Allow the page to say it is showing the unsaved-changes dialog."
+commands.allow = ["ack_close_request"]
+
+[[permission]]
+identifier = "allow-cancel-close-request"
+description = "Allow keeping the window open after the unsaved-changes dialog is cancelled."
+commands.allow = ["cancel_close_request"]
+
+[[permission]]
+identifier = "allow-close-window-confirmed"
+description = "Allow closing the window after the user saves or discards."
+commands.allow = ["close_window_confirmed"]
+
+[[permission]]
+identifier = "allow-confirm-other-windows-close"
+description = "Allow asking once before a restart discards unsaved work in other windows."
+commands.allow = ["confirm_other_windows_close"]
+
 [default]
 description = "Default set of SPOPI app command permissions."
 permissions = [
@@ -42,4 +68,9 @@ permissions = [
   "allow-open-session-in-project",
   "allow-show-task-completion-notification",
   "allow-retry-startup",
+  "allow-set-close-risk",
+  "allow-ack-close-request",
+  "allow-cancel-close-request",
+  "allow-close-window-confirmed",
+  "allow-confirm-other-windows-close",
 ]

@@ -40,7 +40,7 @@ pub(crate) fn encode_cwd(project: &Path) -> String {
 
 fn read_session_dir(settings: &Path) -> Option<String> {
     let text = std::fs::read_to_string(settings).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let dir = value.get("sessionDir")?.as_str()?.trim();
     (!dir.is_empty()).then(|| dir.to_owned())
 }
@@ -112,6 +112,26 @@ mod tests {
             r#"{ "sessionDir": "/global/sessions" }"#,
         )
         .unwrap();
+
+        let dir = session_dir_for(&project, &agent);
+        assert_eq!(dir, project.join(".pi").join("sessions"));
+
+        fs::remove_dir_all(temp).ok();
+    }
+
+    #[test]
+    fn a_settings_file_with_a_byte_order_mark_still_counts() {
+        let temp = std::env::temp_dir().join(format!(
+            "spopi-session-dirs-bom-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let project = temp.join("proj");
+        let agent = temp.join("agent");
+        fs::create_dir_all(&agent).unwrap();
+        write_settings(&project, "\u{feff}{ \"sessionDir\": \".pi/sessions\" }");
 
         let dir = session_dir_for(&project, &agent);
         assert_eq!(dir, project.join(".pi").join("sessions"));

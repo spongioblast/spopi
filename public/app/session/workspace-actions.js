@@ -3,6 +3,7 @@
 
 import { t } from "../i18n/i18n.js";
 import { sidebarChromeRefs } from "../shell/chrome/sidebar.js";
+import { confirmPageLeave } from "../shell/close-guard.js";
 import { emitSessionCreated } from "./session-created-action.js";
 
 /**
@@ -207,7 +208,19 @@ export function requestNewProject() {
  * @param {(url: string) => void} [navigate]
  */
 export function loadOpenedPage(url, navigate = (next) => window.location.assign(next)) {
-  if (typeof url === "string" && url) navigate(url);
+  if (typeof url !== "string" || !url) return undefined;
+  const leave = confirmPageLeave();
+  if (leave === true) {
+    navigate(url);
+    return undefined;
+  }
+  if (leave && typeof leave.then === "function") {
+    return leave.then((ok) => {
+      if (ok) navigate(url);
+      return ok;
+    });
+  }
+  return undefined;
 }
 
 /**

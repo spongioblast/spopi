@@ -54,10 +54,12 @@ Every Pi RPC command and event is listed once. `handled` means the path contains
 | entry_appended | event | handled | public/app/chat/runtime-events.js | The tree model appends the entry. |
 | session_info_changed | event | handled | public/app/chat/transcript-reducer.js | The reducer stores the session name. |
 | thinking_level_changed | event | handled | public/app/chat/runtime-events.js | The composer chip follows the event. |
-| auto_retry_start | event | handled | public/app/chat/transcript-reducer.js | The reducer marks a retry. |
+| auto_retry_start | event | handled | public/app/chat/transcript-reducer.js | The reducer stores the retry. The row above the composer counts down from `delayMs`. |
 | auto_retry_end | event | handled | public/app/chat/transcript-reducer.js | The reducer finishes a retry. |
 | summarization_retry_scheduled | event | handled | public/app/chat/transcript-reducer.js | The reducer shows the retry delay. |
 | summarization_retry_attempt_start | event | handled | public/app/chat/transcript-reducer.js | The reducer shows the retry attempt. |
 | summarization_retry_finished | event | handled | public/app/chat/transcript-reducer.js | The reducer clears the retry note. |
 | bash_execution_update | event | unused | | No RPC bash. |
 | extension_error | event | handled | public/app/chat/transcript-reducer.js | The reducer records an extension error. |
+
+Two frames are SPOPI's, not Pi RPC names, so they are not rows in the table. `runtime_closed` means the Pi process exited during a run. The chat shows **Pi stopped.** `extension_ui_resolved` means a blocking prompt was answered or dropped. A prompt that arrived for a background chat stays queued until that chat is shown, and the sidebar row says **Waiting for you** until then. A prompt answered in another window is cleared by this frame.

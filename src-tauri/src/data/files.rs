@@ -1,8 +1,23 @@
 // ABOUTME: Reads and writes workspace files inside the registered root.
 // ABOUTME: Paths that escape the workspace are rejected.
-// ABOUTME: Workspace file reads/writes and git-info helpers for the data plane.
 use super::*;
 use std::path::Path;
+
+/// A character cut off by the read limit stays valid text. Any other invalid
+/// UTF-8 is lossy, so a save cannot write the replacement character back.
+pub(crate) fn decode_preview_text(bytes: &[u8], truncated: bool) -> (String, bool) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_owned(), false),
+        Err(error) if truncated && error.error_len().is_none() => {
+            let end = error.valid_up_to();
+            match std::str::from_utf8(&bytes[..end]) {
+                Ok(text) => (text.to_owned(), false),
+                Err(_) => (String::from_utf8_lossy(bytes).into_owned(), true),
+            }
+        }
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), true),
+    }
+}
 
 impl HostDataPlane {
     pub fn list_files(
@@ -155,6 +170,7 @@ impl HostDataPlane {
                 is_binary: false,
                 truncated: false,
                 editable: false,
+                lossy: false,
             });
         }
 
@@ -168,6 +184,7 @@ impl HostDataPlane {
                 is_binary: true,
                 truncated: false,
                 editable: false,
+                lossy: false,
             });
         }
 
@@ -179,18 +196,22 @@ impl HostDataPlane {
             .read(&mut buf)
             .map_err(|error| HostDataError::Io(error.to_string()))?;
         buf.truncate(bytes_read);
+        let truncated = metadata.len() > TEXT_READ_LIMIT as u64;
+        let (content, lossy) = decode_preview_text(&buf, truncated);
         let is_binary = is_binary_by_prefix(&buf);
         Ok(FileContent {
             path: relative_path.to_owned(),
-            content: String::from_utf8_lossy(&buf).into_owned(),
+            content,
             size: metadata.len(),
             mtime_ms,
             mime_type: classification.mime_type.to_owned(),
             is_binary,
-            truncated: metadata.len() > TEXT_READ_LIMIT as u64,
-            editable: classification.editable
+            truncated,
+            editable: !lossy
+                && classification.editable
                 && !is_binary
                 && metadata.len() <= EDIT_SIZE_LIMIT as u64,
+            lossy,
         })
     }
 
@@ -287,98 +308,6 @@ impl HostDataPlane {
         })
     }
 
-    pub fn git_file_diff(
-        &self,
-        workspace_id: &str,
-        relative_path: &str,
-    ) -> Result<GitDiffResult, HostDataError> {
-        let root = self.workspace_root(workspace_id)?;
-        let _ = safe_join(&root, relative_path)?;
-        let Some((status, original_path)) = changed_path(&root, relative_path) else {
-            return Ok(GitDiffResult {
-                supported: false,
-                status: None,
-                patch: None,
-            });
-        };
-        let mut command = git_command_at(&root);
-        if status == "untracked" {
-            let absolute = safe_join(&root, relative_path)?;
-            command
-                .args([
-                    "diff",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-index",
-                    "/dev/null",
-                ])
-                .arg(absolute);
-        } else {
-            command.args([
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--unified=3",
-                "HEAD",
-                "--",
-            ]);
-            if let Some(original) = &original_path {
-                command.arg(original);
-            }
-            command.arg(relative_path);
-        }
-        let Some(output) = git_output(command) else {
-            return Ok(GitDiffResult {
-                supported: false,
-                status: None,
-                patch: None,
-            });
-        };
-        // git diff --no-index reports differences with exit status 1.
-        if !output.status.success() && output.status.code() != Some(1) {
-            return Ok(GitDiffResult {
-                supported: false,
-                status: None,
-                patch: None,
-            });
-        }
-        let patch = String::from_utf8_lossy(&output.stdout).into_owned();
-        let supported = patch.contains("\n@@ ");
-        Ok(GitDiffResult {
-            supported,
-            status: Some(status),
-            patch: supported.then_some(patch),
-        })
-    }
-
-    pub fn git_stat(&self, workspace_id: &str) -> Result<GitStatResult, HostDataError> {
-        let root = self.workspace_root(workspace_id)?;
-        // Check if this is a git repo first
-        let Some(check) = git_at(&root, &["rev-parse", "--is-inside-work-tree"]) else {
-            return Ok(empty_git_stat());
-        };
-        if !check.status.success() {
-            return Ok(empty_git_stat());
-        }
-        // git diff --shortstat HEAD gives: " N files changed, X insertions(+), Y deletions(-)"
-        // If HEAD doesn't exist (initial commit), fall back to diffing against empty tree
-        let Some(output) = git_at(&root, &["diff", "--shortstat", "HEAD"]) else {
-            return Ok(empty_git_stat());
-        };
-        let line = String::from_utf8_lossy(&output.stdout);
-        let line = line.trim();
-        // Parse: "3 files changed, 10 insertions(+), 2 deletions(-)"
-        let files_changed = parse_shortstat_num(line, "file");
-        let insertions = parse_shortstat_num(line, "insertion");
-        let deletions = parse_shortstat_num(line, "deletion");
-        Ok(GitStatResult {
-            is_git_repository: true,
-            files_changed,
-            insertions,
-            deletions,
-        })
-    }
-
     pub fn write_file_content(
         &self,
         workspace_id: &str,
@@ -429,45 +358,75 @@ impl HostDataPlane {
     }
 }
 
-fn changed_path(root: &Path, relative_path: &str) -> Option<(String, Option<String>)> {
-    if let Some(output) = git_at(
-        root,
-        &[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            relative_path,
-        ],
-    ) {
-        if output.status.success() && !output.stdout.is_empty() {
-            return Some(("untracked".into(), None));
-        }
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::super::{HostDataPlane, TEXT_READ_LIMIT};
+    use super::decode_preview_text;
+
+    fn isolated(label: &str) -> (std::path::PathBuf, HostDataPlane, std::path::PathBuf) {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp = std::env::temp_dir().join(format!("spopi-utf8-{label}-{nonce}"));
+        let workspace = temp.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let data =
+            HostDataPlane::new(HashMap::from([("workspace-a".into(), workspace.clone())])).unwrap();
+        (temp, data, workspace)
     }
-    let output = git_at(
-        root,
-        &["diff", "--name-status", "-z", "HEAD", "--", relative_path],
-    )?;
-    if output.stdout.is_empty() {
-        return None;
+
+    #[test]
+    fn a_split_character_at_the_read_limit_stays_text() {
+        let (text, lossy) = decode_preview_text(&[b'a', 0xC3], true);
+        assert!(!lossy);
+        assert_eq!(text, "a");
+        let (_text, lossy) = decode_preview_text(&[0xC3], false);
+        assert!(lossy);
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut parts = text.split('\0').filter(|part| !part.is_empty());
-    let token = parts.next()?;
-    let kind = token.chars().next()?;
-    let original = if matches!(kind, 'R' | 'C') {
-        parts.next().map(str::to_owned)
-    } else {
-        None
-    };
-    let status = match kind {
-        'A' => "added",
-        'D' => "deleted",
-        'R' => "renamed",
-        'C' => "copied",
-        'U' => "conflict",
-        _ => "modified",
-    };
-    Some((status.into(), original))
+
+    #[test]
+    fn latin1_text_is_shown_read_only() {
+        let (temp, data, workspace) = isolated("latin1");
+        fs::write(workspace.join("cafe.txt"), [b'c', b'a', b'f', 0xE9]).unwrap();
+        fs::write(workspace.join("ok.txt"), "hello\n").unwrap();
+
+        let latin1 = data.read_file_content("workspace-a", "cafe.txt").unwrap();
+        assert!(latin1.lossy);
+        assert!(!latin1.editable);
+        assert!(!latin1.truncated);
+        assert!(latin1.content.contains('\u{FFFD}'));
+
+        let utf8 = data.read_file_content("workspace-a", "ok.txt").unwrap();
+        assert!(!utf8.lossy);
+        assert!(utf8.editable);
+        assert_eq!(utf8.content, "hello\n");
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn utf8_cut_mid_character_at_the_read_limit_is_not_lossy() {
+        let (temp, data, workspace) = isolated("cut");
+        let limit = TEXT_READ_LIMIT;
+        let mut cut = vec![b'a'; limit + 1];
+        cut[limit - 1] = 0xC3;
+        cut[limit] = 0xA9;
+        let valid = vec![b'a'; limit + 1];
+        fs::write(workspace.join("cut.txt"), &cut).unwrap();
+        fs::write(workspace.join("valid.txt"), &valid).unwrap();
+
+        let cut_read = data.read_file_content("workspace-a", "cut.txt").unwrap();
+        let valid_read = data.read_file_content("workspace-a", "valid.txt").unwrap();
+        assert!(!cut_read.lossy);
+        assert!(!valid_read.lossy);
+        assert_eq!(cut_read.editable, valid_read.editable);
+        assert!(cut_read.truncated);
+        assert!(!cut_read.content.contains('\u{FFFD}'));
+        assert_eq!(cut_read.content.len(), limit - 1);
+        fs::remove_dir_all(temp).unwrap();
+    }
 }

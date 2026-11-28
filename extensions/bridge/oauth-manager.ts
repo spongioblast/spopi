@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createOAuthLoginOperationManager } from "../oauth-login-operations";
+import { readJsonFile } from "./json-file";
 import type { CatalogRegistry } from "./model-catalog";
 import { authConfigPath } from "./paths";
 
@@ -35,7 +36,7 @@ export function readAuthConfig(): Record<string, unknown> {
   if (!fs.existsSync(authConfigPath())) return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(authConfigPath(), "utf8"));
+    parsed = readJsonFile(authConfigPath());
   } catch {
     return {};
   }

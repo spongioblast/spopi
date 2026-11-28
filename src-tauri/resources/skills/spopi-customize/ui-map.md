@@ -5,14 +5,13 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 ## app
 
 - `app/app.js` — Native session composition root: Pi RPC, workbench, preview, git, and chat.
-- `app/types.js` — JSDoc names for the Pi RPC types the app uses.
 
 ## chat
 
 - `app/chat/chat-column.css` — Chat column at 380–600px: compact composer, turn meta, live strip, turn rail.
 - `app/chat/compact-coordinator.js` — Coordinates user-requested context compaction across independent UI entry points.
 - `app/chat/context-chips.js` — Removable composer chips for Ctrl+L selections. Source stays in the chip, not a second prompt copy.
-- `app/chat/context-inspector-model.js` — Buckets messages the way pi-context-view walks them for the context inspector tab.
+- `app/chat/context-inspector-model.js` — Buckets messages for the context inspector tab.
 - `app/chat/context-inspector-tab.js` — Context inspector tab: pin / drop / compact over the bucketed walk.
 - `app/chat/context-pins.js` — Per-session pins for compact customInstructions, and one-way context drops.
 - `app/chat/custom-message-note.js` — Text of a Pi custom_message entry that an extension asked to show (display: true).
@@ -21,6 +20,9 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/chat/file-actions.js` — File preview and run-in-terminal are chat actions.
 - `app/chat/follow-up-hold.js` — Holds follow-up messages until the current run has settled, then releases one.
 - `app/chat/history-render.js` — Draws turns as prompt, one work row, then the final answer, live and from history.
+- `app/chat/history-window-host.js` — Lets jump, search, and undo reach turns that are not in the DOM yet.
+- `app/chat/history-window.js` — Decides which transcript turns are in the DOM and whether two snapshots are one chain.
+- `app/chat/live-clock.js` — Elapsed time, the verify-gate "Checking…" state, and the retry countdown.
 - `app/chat/live-label.js` — Names what Pi is doing right now for the live strip: the running tool and its target,
 - `app/chat/live-strip.js` — One 22px row above the composer while the agent runs: tool, elapsed, Steer, Stop.
 - `app/chat/manual-compaction.js` — Manual compaction from the header button or /compact: sends Pi's compact command once at a time.
@@ -29,24 +31,29 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/chat/mount-chat-file-actions.js` — Chat file.preview and terminal.run subscriptions.
 - `app/chat/mount-history.js` — Transcript history mount and snapshot hydration.
 - `app/chat/on-next-settled.js` — One-shot callbacks for the next agent_settled of the open session.
+- `app/chat/pi-exit-banner.css` — Styles the "Pi stopped" notice above the composer.
+- `app/chat/pi-exit-banner.js` — The notice above the composer when Pi exits while a run is still going.
 - `app/chat/pi-hung-notice.css` — Styles the "Pi is not responding" notice above the composer.
 - `app/chat/pi-hung-notice.js` — The notice above the composer when Pi stopped answering: Restart Pi, or keep waiting.
 - `app/chat/pi-watchdog.js` — Notices a Pi that stopped answering during a turn: quiet for a while, then a get_state ping with no reply.
 - `app/chat/retry-banner.css` — The single retry and endpoint-down banner above the composer.
 - `app/chat/retry-banner.js` — One retry banner for repeated model failures.
+- `app/chat/retry-reply.js` — Retry on the last assistant reply, shown only while the session is idle.
 - `app/chat/rpiv-todo-mirror.css` — Styles the mirrored todo panel that tracks an extension widget.
 - `app/chat/rpiv-todo-mirror.js` — Mirrors an extension todo widget into a panel beside the chat.
+- `app/chat/run-throttle.js` — Limits a snapshot refresh to one call per 10s while a run is working.
 - `app/chat/runtime-events.js` — Foreground Pi runtime events: stream, tools, settle, fork consume.
 - `app/chat/settle-foreground.js` — What happens once the foreground run settles: status, panels, review card, errors.
+- `app/chat/steer-images.js` — Remembers images on steering messages, which clear_queue returns as text only.
 - `app/chat/stop-run.js` — Stop = clear_queue, abort, abort_bash, in that order; returns cleared text.
 - `app/chat/transcript-reducer.js` — The one pure reducer for a window's session: transcript, run state, queue, frame order.
 - `app/chat/transcript-turns.js` — Builds one turn from transcript events: work steps, files, and thinking.
 - `app/chat/turn-block.css` — Styles one quiet turn: header, work row, answer, the review card, and the undone marker.
-- `app/chat/turn-block.js` — Renders one quiet turn: header, thinking, one work row, the answer, and files.
+- `app/chat/turn-block.js` — Review card under a turn, and extension notices painted on the last turn.
 - `app/chat/turn-files.js` — Files one prompt wrote or edited, from rebuilt history or from the live turns.
 - `app/chat/turn-meta.js` — Restore/Fork on user turns and Tier 0 timing chips on assistant turns.
 - `app/chat/undo-marker.js` — After Pi's /undo the chat shows Pi's rewound branch, and one line marks the undone turn.
-- `app/chat/workspace-history-client.js` — GUI over pi-workspace-history slash commands and its on-disk shadow git.
+- `app/chat/workspace-history-client.js` — Lists slash commands that belong to pi-workspace-history.
 
 ## composer
 
@@ -60,6 +67,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/composer/composer-images.js` — Attaches pasted and picked images to the composer.
 - `app/composer/composer-paste-offload.js` — Offers an explicit file-offload action for large pasted composer text.
 - `app/composer/composer-pi-sync.js` — Makes the composer show the model and thinking level Pi actually runs.
+- `app/composer/composer-placeholder.js` — Composer placeholder for idle, a queued follow-up, and a one-shot steer.
 - `app/composer/composer-slash-menu.css` — Styles the slash-command menu above the composer.
 - `app/composer/composer-slash-menu.js` — Shows the slash-command menu as the composer text changes.
 - `app/composer/composer-submit.js` — Sends the composer text, attachments, and queue mode.
@@ -78,6 +86,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/composer/queued-messages.js` — Renders the queue of steering and follow-up messages as one list on top of the composer.
 - `app/composer/send-model-gate.js` — Holds back a prompt while the model picker has no usable model.
 - `app/composer/session-chrome.js` — Paints the retry banner, guard chip, and status footer after each transcript update.
+- `app/composer/session-drafts.js` — Per-session composer drafts: text and images in memory, text in this tab.
 - `app/composer/slash-commands.js` — Builds the slash-command catalog and matches the text being typed.
 - `app/composer/slash-sources.js` — Slash-command sources and the order they appear in the menu.
 
@@ -85,9 +94,8 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 
 - `app/dock/dock.css` — Dock under the editor: tab strip, status chips, Cockpit layout.
 - `app/dock/dock.js` — Editor-column dock: Terminal, Problems, Cockpit + status strip.
-- `app/dock/lens-findings.js` — Reads pi-lens diagnostics from a finished tool result.
-- `app/dock/problems-dock.css` — Problems dock groups the check's findings (and pi-lens diagnostics) by file.
-- `app/dock/problems-dock.js` — Problems dock lists the project check's findings, and pi-lens diagnostics if installed, by file.
+- `app/dock/problems-dock.css` — Problems dock groups the project check's findings by file.
+- `app/dock/problems-dock.js` — Problems dock lists the project check's findings, grouped by file.
 - `app/dock/terminal-panel.js` — Terminal Panel: DOM, tab bar, collapse/expand, height clamp, close-risk.
 - `app/dock/terminal-profile-menu.js` — Dock + button profile picker: default-profile create, chevron and
 - `app/dock/verify-findings.js` — Reads the project check's findings that spopi-verify sends as one JSON widget line.
@@ -103,18 +111,17 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/editor/file-language.js` — CodeMirror language extension for a file path.
 - `app/editor/file-pdf-preview.js` — Renders a PDF into canvases with pdf.js.
 - `app/editor/file-preview-dialogs.js` — Shows the file preview's modal choices: unsaved changes and a file changed on disk.
-- `app/editor/file-preview-diff-renderer.js` — Renders a file's git patch as an inline colour-coded diff with collapsed unchanged runs.
 - `app/editor/file-preview-disk-watch.js` — Reloads the open preview tab when its file changes on disk, whoever changed it.
 - `app/editor/file-preview-follow.js` — Opens or refreshes the file preview when the agent writes a file.
-- `app/editor/file-preview-git-diff.js` — Fetches and caches the git diff of a preview tab's file, one in-flight request per tab.
 - `app/editor/file-preview-html.js` — Live HTML preview renderer for the file preview panel.
 - `app/editor/file-preview-image-renderer.js` — Renders an image file as an <img> loaded from the raw file URL.
 - `app/editor/file-preview-loader.js` — Loads a preview tab's file content and turns the host's answer into tab state.
 - `app/editor/file-preview-markdown-renderer.js` — Renders a markdown file as a preview or as a CodeMirror editor, switching between the two.
 - `app/editor/file-preview-markdown.js` — Renders a Markdown preview and the copy buttons inside it.
-- `app/editor/file-preview-mode.js` — Decides whether a preview tab can be edited and switches it between preview, edit, and diff.
+- `app/editor/file-preview-mode.js` — Decides whether a preview tab can be edited and switches it between preview and edit.
 - `app/editor/file-preview-panel.css` — Styles the file preview and editor pane.
 - `app/editor/file-preview-panel.js` — Coordinates the file preview panel: its shared state, public API, workspace switches, and open/close.
+- `app/editor/file-preview-path-events.js` — Moves or closes preview tabs when the file tree renames or deletes a path.
 - `app/editor/file-preview-prefs.js` — Persists the file preview's panel ratio, wrap, and auto-save choice.
 - `app/editor/file-preview-renderer-mount.js` — Mounts the active preview tab into the content area: loading placeholder, error text, or a renderer.
 - `app/editor/file-preview-renderers.js` — Picks a preview renderer from the file classification and the tab's mode.
@@ -126,7 +133,8 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/editor/file-preview-toolbar.js` — Drives the file preview controls: panel buttons, mode buttons, save, search, go-to-line, copy, wrap, auto-save.
 - `app/editor/file-tab-state.js` — Remembers which preview tabs are open and which one is active.
 - `app/editor/file-text.js` — Line-ending helpers for the file preview dirty check and save.
-- `app/editor/file-type-icons.js` — Shared file/Git object-icon resolver backed by a curated, pinned
+- `app/editor/file-type-glyphs.js` — Original file and folder glyphs for the tree, Git panel, and editor tabs.
+- `app/editor/file-type-icons.js` — Resolves a file or folder name to a glyph and builds the inline SVG.
 - `app/editor/home-pane.js` — Workspace home when no editor tab is open — never a blank center.
 - `app/editor/inline-edit-host.js` — Hosts the Ctrl+K prompt: one model call, then the edit lands in the editor.
 - `app/editor/inline-edit.css` — Styles the Ctrl+K prompt over the editor and the read-only hunk list.
@@ -164,20 +172,20 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 ## files
 
 - `app/files/file-browser.css` — File tree row text and Git state (tinted name plus a bare letter).
+- `app/files/file-search.css` — Find-in-files toggles for names, case, whole word, and regex.
 - `app/files/file-search.js` — File search inside the Files panel, scoped to the active workspace.
 - `app/files/file-tree-hooks.js` — Connects the file tree to open, reveal, and refresh actions.
 - `app/files/file-tree-model.js` — Lazy file-tree state: children map, expanded set, generation, git overlay.
 - `app/files/file-tree.css` — Compact lazy file-tree rows for the Files rail panel.
 - `app/files/file-tree.js` — Lazy Files tree: expand one directory per host list_files call.
 - `app/files/mount-file-browser.js` — Wires the Files rail panel to FileTree: refresh, hidden, Finder, collapse.
-- `app/files/patch-utils.js` — Flattens a unified diff into display lines.
 - `app/files/path-utils.js` — Normalizes local filesystem paths for browser-side workspace features.
-- `app/files/search-model.js` — Normalizes a search query and groups hits by file.
+- `app/files/search-model.js` — Search query helpers and hit grouping for Find in files.
 
 ## git
 
 - `app/git/git-branch-menu.js` — Opens the branch menu and checks that a new name is safe.
-- `app/git/git-client.js` — Sends owner-scoped Git broker commands with workspace-generation binding.
+- `app/git/git-client.js` — Sends Git broker commands and correlates their replies.
 - `app/git/git-commit-identity.js` — The "Committing as" line and the name and email form in the commit dialog.
 - `app/git/git-confirm-dialog.js` — Asks for confirmation before a destructive git action.
 - `app/git/git-history-panel.js` — Renders Git first-parent history, commit details, and pagination.
@@ -222,7 +230,10 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/packages/extension-errors.js` — Remembers extension_error frames for one Pi runtime.
 - `app/packages/install-status.js` — Turns a package install error into a short status the page can show.
 - `app/packages/npm-notice.js` — Tells the Packages page that npm is not working.
+- `app/packages/package-commands.js` — Puts a package slash command into the open chat composer.
+- `app/packages/package-config-dialog.js` — Edits one known package config file as raw JSON.
 - `app/packages/package-health.js` — Holds Pi's latest package load health and spells out a failed load on the Installed page.
+- `app/packages/package-links.js` — Homepage, repository, and npm links for a package.
 - `app/packages/package-manager-parts.js` — Small pieces shared by the Installed packages list, detail pane, and toolbar.
 - `app/packages/package-manager-toolbar.js` — The Installed packages toolbar: totals, update-check notice, Refresh, Update all, Reload agent.
 - `app/packages/package-master-detail.js` — The Installed packages master-detail: the scope-grouped list and the selected package's pane.
@@ -237,6 +248,8 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/packages/packages-recommended.js` — Lists the recommended packages and which of them are missing.
 - `app/packages/packages-resources.css` — Styles the package resources list.
 - `app/packages/packages-resources.js` — Packages → Resources: every Pi extension, skill, prompt, and theme with a toggle.
+- `app/packages/surf-setup-dialog.js` — The Set up Surf dialog: load the extension, connect its id, then test.
+- `app/packages/surf-test-result.js` — Words for a Surf connection test, shared by the setup dialog and the package row.
 
 ## pair
 
@@ -287,7 +300,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/session/session-sidebar.css` — Styles the session list, its groups, and the sidebar actions.
 - `app/session/session-sidebar.js` — The SessionSidebar class: list state, preferences, status indicators, and its public API.
 - `app/session/session-status.js` — Tracks whether the active session is idle, working, or showing an error.
-- `app/session/session-tree-host.js` — Holds the session tree panel and the latest get_tree snapshot.
+- `app/session/session-tree-host.js` — Holds the session tree panel and the tree built from the latest get_entries snapshot.
 - `app/session/session-tree-model.js` — Flatten Pi get_tree / branch_summary payloads for the session tree center tab.
 - `app/session/session-tree-tab.js` — Center-tab view over Pi get_tree / navigate_tree / fork / branch_summary.
 - `app/session/session-tree.css` — Session tree rows in the center tab.
@@ -296,7 +309,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/session/sidebar-open-project.js` — Gives the open project a sidebar group before it has a saved chat.
 - `app/session/sidebar-workspace-group.js` — Reusable sidebar region and workspace-group DOM builders for PINNED and PROJECTS.
 - `app/session/sidebar-worktree-group.js` — Renders a project's linked worktrees as nested groups in the session sidebar.
-- `app/session/switch-session.js` — In-window session switch paints from one get_tree call.
+- `app/session/switch-session.js` — In-window session switch paints the on-disk transcript, then hydrates Pi's snapshot.
 - `app/session/window-project.js` — Hands the project a page showed to the next page in the same tab or window.
 - `app/session/workspace-actions.js` — Creates sessions and opens folders through the host.
 
@@ -322,7 +335,6 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/settings/dependencies/dependencies.css` — Layout for Settings → Dependencies.
 - `app/settings/dependencies/dependency-row.js` — One Dependencies row: a state badge, a detail, and its actions.
 - `app/settings/dependencies/install-job.js` — Shows one dependency install while it runs, then Retry or Copy log.
-- `app/settings/dependencies/surf-card.js` — Guided Surf setup: install, load the extension, connect, and test.
 - `app/settings/extensions-settings.js` — Settings → Packages renders installed, recommended, browse, and resources.
 - `app/settings/general-settings.js` — Settings → General lays out the language, projects, guard, agent, and updates sections.
 - `app/settings/general-toggles.js` — The on/off switches of Settings → General: agent toggles, show thinking, task notifications.
@@ -384,6 +396,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/shell/chrome/file-sidebar.js` — Renders the file browser with its search box, and the git panel it hosts.
 - `app/shell/chrome/side-panels.js` — Renders the session-info side panel.
 - `app/shell/chrome/sidebar.js` — Renders the session sidebar and its dismiss overlay.
+- `app/shell/close-guard.js` — Asks before a window closes with unsaved files or a running command.
 - `app/shell/exclusive-side-panel.js` — Opens one side panel at a time and closes the others.
 - `app/shell/file-panel-shortcut.js` — Recognizes the shortcut that toggles the file sidebar.
 - `app/shell/first-run.css` — Layout for the first-launch setup note.
@@ -458,7 +471,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 ## transport
 
 - `app/transport/bootstrap-target.js` — Resolves the workspace and session to open when the app boots.
-- `app/transport/config-gateway-readiness.js` — Signals when the config gateway can accept calls.
+- `app/transport/config-gateway-readiness.js` — Watches the host socket for the config gateway's callers.
 - `app/transport/config-gateway.js` — Sends configuration operations to the host and matches their responses.
 - `app/transport/control-gateway.js` — Sends host control operations such as opening a folder or a session.
 - `app/transport/data-gateway.js` — Reads files, sessions, and usage through the host data operations.
@@ -530,3 +543,4 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 
 - `app/worktree/worktree-actions.js` — Sidebar actions for a git worktree: create, merge into the main checkout, and remove.
 - `app/worktree/worktree-model.js` — Nests linked git worktrees under their main checkout in the sidebar.
+- `app/worktree/worktree-offer.js` — Holds the home view's link to the open project's New worktree action.

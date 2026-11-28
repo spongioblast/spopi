@@ -28,19 +28,26 @@ impl TerminalManager {
             .registry
             .require_running(&key, &terminal_id, generation)
             .map_err(err_str_owned)?;
-        let mut live = recover_lock(&self.inner.live);
-        let lt = live
-            .get_mut(&terminal_id)
-            .ok_or_else(|| "terminal is not running".to_string())?;
-        if lt.generation != generation {
-            return Err(err_str_owned(TerminalError::StaleGeneration));
+        let submitted = {
+            let mut live = recover_lock(&self.inner.live);
+            let lt = live
+                .get_mut(&terminal_id)
+                .ok_or_else(|| "terminal is not running".to_string())?;
+            if lt.generation != generation {
+                return Err(err_str_owned(TerminalError::StaleGeneration));
+            }
+            lt.writer
+                .write_all(&bytes)
+                .map_err(|e| format!("terminal write failed: {e}"))?;
+            lt.writer
+                .flush()
+                .map_err(|e| format!("terminal flush failed: {e}"))?;
+            bytes.iter().any(|byte| *byte == b'\n' || *byte == b'\r')
+        };
+        if submitted {
+            // The shell needs a moment to put the command in the foreground.
+            self.note_terminal_activity();
         }
-        lt.writer
-            .write_all(&bytes)
-            .map_err(|e| format!("terminal write failed: {e}"))?;
-        lt.writer
-            .flush()
-            .map_err(|e| format!("terminal flush failed: {e}"))?;
         Ok(json!({ "type": "terminal_input_acked", "terminalId": terminal_id }))
     }
 

@@ -380,7 +380,7 @@ impl NativeLaunchSpec {
             environment.insert("PI_TIMING".into(), "1".into());
         }
         let surf_on = crate::pi::binary::pi_agent_dir()
-            .map(|dir| crate::dependencies::surf::surf_package_state(&dir))
+            .map(|dir| crate::packages::surf::surf_package_state(&dir))
             .is_some_and(|package| package.installed && package.enabled);
         environment.insert("SPOPI_SURF".into(), if surf_on { "1" } else { "0" }.into());
         // Windows Python prints to a pipe in the ANSI code page (cp1252 here). Pi reads that

@@ -14,14 +14,15 @@ WebView (vanilla JS)
 
 Product identity: binary `spopi.exe`, Tauri id `app.spopi.desktop`, app data `%APPDATA%\spopi\` + `spopi.sqlite3` (one folder: `data/app_paths.rs` `config_dir()`). A database left in Tauri's `%APPDATA%\app.spopi.desktop\` by an older build moves there on first start. `SPOPI_APP_DATA_DIR` overrides that folder (sqlite, the UI overlay, terminal state, and session UI profiles) so a scratch profile does not write the user's files. A scratch profile also skips the start-up sweep of unused dated projects. WebView2's cache and the log file stay in `%LOCALAPPDATA%\app.spopi.desktop\`, where Tauri keeps them.
 
-Installed layout: `resources/public` (UI), `resources/extensions` (bundled extension bundles, the permission extension's `.wasm`, spopi-verify's skills), `resources/pi` (Pi binary), `resources/agent-browser` (agent-browser binary), `resources/skills/spopi-customize`. Pi is fetched by `scripts/fetch-pi-binary.js` from `scripts/pi-version.json`. agent-browser is fetched by `scripts/fetch-agent-browser.js` from `scripts/agent-browser-version.json` (release assets of `vercel-labs/agent-browser`; Windows ARM uses the win32-x64 asset). The host finds each next to `public/`; a debug build falls back to the source tree. On Windows, a resources path with a space is mirrored whole to `%TEMP%\spopi-ext\<version>\` (or `C:\ProgramData\spopi\...` when `%TEMP%` has a space too) before it goes on Pi's command line. Pi config stays at `~/.pi/agent` (shared with the TUI) unless `PI_CODING_AGENT_DIR` points at another agent directory. Embedded Pi version is pinned in `scripts/pi-version.json` (currently **1.5.0**); `bun run bump:pi <version>` moves it, see `docs/PI_BUMP.md`. Do not fall back to an older minor.
+Installed layout: `resources/public` (UI), `resources/extensions` (bundled extension bundles, the permission extension's `.wasm`, spopi-verify's skills), `resources/pi` (Pi binary), `resources/agent-browser` (agent-browser binary), `resources/skills/spopi-customize`. Pi is fetched by `scripts/fetch-pi-binary.js` from `scripts/pi-version.json`. agent-browser is fetched by `scripts/fetch-agent-browser.js` from `scripts/agent-browser-version.json` (release assets of `vercel-labs/agent-browser`; Windows ARM uses the win32-x64 asset). The host finds each next to `public/`; a debug build falls back to the source tree. On Windows, a resources path with a space is mirrored whole to `%TEMP%\spopi-ext\<version>\` (or `C:\ProgramData\spopi\...` when `%TEMP%` has a space too) before it goes on Pi's command line. Pi config stays at `~/.pi/agent` (shared with the TUI) unless `PI_CODING_AGENT_DIR` points at another agent directory. Embedded Pi version is pinned in `scripts/pi-version.json` (currently **1.6.1**); `bun run bump:pi <version>` moves it, see `docs/PI_BUMP.md`. Do not fall back to an older minor.
 
 ## Transport
 
-- **HTTP** (`host/server/`): `/health`, `/health/runtime`, `/api/files/content` (GET/PUT), git endpoints, session list, static `public/`.
+- **HTTP** (`host/server/`): `/health`, `/health/runtime`, `/api/files/content` (GET/PUT), `/api/files/create`, `/api/files/rename`, `/api/files/delete`, session list, static `public/`.
 - **WebSocket** `/v2/ws`: frames classified by `host/router.rs` `RoutedAction` — `Runtime` (forwarded to Pi RPC), `Host` (`host_request` ops), `Data` (read-only file/session queries), `Subscribe`, `Terminal`, `Git`.
 - **Runtime mutations** (`prompt`, `steer`, `follow_up`, `compact`, `bash`, `fork`, `clone`, `set_model`, …) require `idempotencyKey`. Tree navigation stays a bridge command.
-- The host binds `127.0.0.1` only. A loopback peer with a loopback `Host` header is trusted. There is no device token.
+- The host binds `127.0.0.1` only. A loopback peer with a loopback `Host` header is trusted and there is no device token. A request with no `Origin` header is allowed: the bridge, scripts, and `agent-browser` send none. A request with an `Origin` header is allowed only from `http://127.0.0.1:<port>`, `http://localhost:<same port>`, `tauri://localhost`, or `http://tauri.localhost`. Any other Origin, including `null`, gets 403 `origin_not_allowed`. The check is `origin_allowed` in `src-tauri/src/host/server/auth.rs`, on `/v2/ws` and on loopback API routes.
+- The WebSocket write queue holds 2048 frames. `try_send` on a full queue closes that client, so a client that stops reading is dropped and other clients keep going. If the runtime broadcast falls behind, the host sends `event_sequence_gap` and the client reloads the chat.
 - The WebView receives that capability only on `window.spopi.capability`.
 - Port: `SPOPI_HOST_PORT` if set, otherwise scan `57620`–`57651`, then ephemeral. The WebView origin is always `http://127.0.0.1:<bound>`.
 - A Tauri command never navigates the window that invoked it. It returns the URL and the page loads it (`loadOpenedPage` in `public/app/session/workspace-actions.js`; `SourceWindow::Caller` in `workspace_windows.rs`). Navigating from inside the command cancels the pending IPC request, and Tauri's IPC script then sends the same command again: a second folder picker, or a second Pi.
@@ -49,7 +50,7 @@ Pi's long commands run in dock tabs (user side: [`docs/FEATURES.md#dock-terminal
 - `/api/ui/screenshot` is a loopback route like the rest; the phone listener has its own router without `/api` routes, so a phone cannot read the window through it.
 - `/api/terminal/run`, `/api/terminal/output`, and `/api/terminal/stop` run commands, so they are loopback routes that also refuse any request with an `Origin` or `Sec-Fetch-Site` header, and the POST routes take only a JSON body. A web page in a local browser cannot reach them; a local process already can run commands.
 - Live debugging by the model is off unless `ui.modelLiveDebug` is true at startup. `platform/live_debug.rs` then picks one free loopback port for the process and every window builder gets the same WebView2 arguments (wry's defaults plus `--remote-debugging-port`), because WebView2 windows that share a data folder must use identical arguments. While it is on, any local process can drive SPOPI's windows; the setting text says so.
-- SQLite (`spopi.sqlite3`) is app state only: layout and `ui.*`. The Focus preset is `ui.layout.focus`. `sessionStorage` keeps only per-tab handoff values (client id, the project a window left, the instance-swap flag), never preferences. It is not a second session store. Session JSONL is owned by Pi under `~/.pi/agent/sessions`, or `$PI_CODING_AGENT_DIR/sessions` when that variable is set.
+- SQLite (`spopi.sqlite3`) is app state only: layout and `ui.*`. The Focus preset is `ui.layout.focus`. `sessionStorage` keeps only per-tab handoff values (client id, the project a window left, the instance-swap flag, the held follow-up queue, and composer drafts), never preferences. It is not a second session store. Session JSONL is owned by Pi under `~/.pi/agent/sessions`, or `$PI_CODING_AGENT_DIR/sessions` when that variable is set.
 
 ## Host boundary
 
@@ -98,9 +99,6 @@ Installed into `~/.pi/agent` with `pi install npm:<pkg>` so the TUI sees the sam
 | Checkpoints / restore | `pi-workspace-history` | Review Turn and Session scopes (`turn-snapshots.json`), `/undo` and `/redo` |
 | Subagents | `pi-subagents` | Workers under Sessions |
 | Web | `pi-web-access` | Agent tool; Recommended card |
-| Context walk | `pi-context-view` | Context inspector source |
-| Agent search | `@ff-labs/pi-fff` | Agent tool; GUI search is ripgrep |
-| Worktree per session | `@pify/worktree` | Optional, for `/worktree enter`. The sidebar creates, merges, and removes worktrees itself |
 
 Bundled (shipped as `--extension`): `spopi-bridge`, `@gotgenes/pi-permission-system`, `spopi-verify`, and `spopi-tool-output`. Ask, Auto-edit, and Full access are recipes in `~/.pi/agent/extensions/pi-permission-system/config.json`. The composer chip cycles them. The permission extension asks before risky actions. It is not a sandbox: Pi runs with the user's permissions. Protected roots stay on `path_write` deny in every recipe. Auto-edit's `bash` map allows `agent-browser` page commands and `open` on loopback URLs; the asks for other hosts, `eval`, and profile or CDP flags come after the allows, because the last matching pattern wins. Every mode denies `agent-browser upgrade*` and `*agent-browser* upgrade*`. Every recipe also writes `shellTools.spopi_terminal_run` (command `command`, folder `cwd`) next to any other entries, so that tool goes through the bash checks. Auto-edit also allows the `spopi_screenshot`, `spopi_ui_copy`, and `spopi_terminal_read` tools, and, when `SPOPI_CDP_PORT` is set, page commands with `--cdp <that port>` (not `open`, `back`, `forward`), followed again by the non-CDP asks. Reading the mode never rewrites the user's file. `get_permission_mode` reports a recipe as stale (`reasons`: `root-denies`, `skill-reads`, `upgrade-deny`, `full-bash`, `auto-edit`) when it lacks a root deny, the skill-read allow, or the upgrade deny, or when an Auto-edit recipe's tool allows or port no longer match. The composer posts one notice, and Settings → General → Guard shows an Update button that calls `set_permission_mode` with the same mode. Permission `select` prompts dock on the approval bar.
 
@@ -118,7 +116,7 @@ Behavior and configuration: [`docs/FEATURES.md#verify-gate`](docs/FEATURES.md#ve
 - The WebView renders a displayed `custom_message` from `entry_appended` as a system note (`public/app/chat/custom-message-note.js`).
 - The Problems tab gets each check's findings as JSON on the `spopi-verify-findings` widget (`ctx.ui.setWidget`), sent only when `SPOPI_HOST_ORIGIN` is set, so the TUI never draws it. `public/app/extension-ui/extension-ui-hooks.js` takes that key before any widget is drawn.
 
-`pi-lens` is no longer recommended. Its per-edit runners blocked Pi's main thread on large generated files, and per-edit diagnostics in the model's context measured worse than one check at the end of a run. Problems still shows its diagnostics for people who installed it.
+`pi-lens` is no longer recommended. Its per-edit runners blocked Pi's main thread on large generated files, and per-edit diagnostics in the model's context measured worse than one check at the end of a run.
 
 ## Long tool output
 
@@ -142,9 +140,11 @@ A component creates every node under its root and never looks up an id another m
 
 `createSessionRuntime(deps)` in `public/app/session/session-runtime.js` returns `{ getState, subscribe, dispatch, commands, start, switchSession }`. State holds the target, session title and model, transcript turns, queue, plan, status (including extension keys such as `pi-permission-system`), the session tree, and the center or layout mode. Actions are `{ type: "rpc", event }`, `{ type: "snapshot", snapshot }`, and the file, terminal, message, composer, and editor actions. The store notifies subscribers after each dispatch. Reducers are pure and tested without a DOM.
 
+A run is idle only at `agent_settled`. `agent_end` leaves it working: Pi may still retry, run the end-of-run check, or deliver a queued message. If the Pi process exits during a run, `runtime_closed` ends it so the window does not stay on Stop. An idle exit does not send that event. Switching back to a running chat paints one snapshot, then applies frames newer than that snapshot.
+
 ## Types
 
-JSDoc plus `tsc --noEmit` (`scripts/check-types.mjs`). There is no app build step. Pi types come from `@earendil-works/pi-coding-agent` through `public/app/types.js`. Use `unknown` and narrow it. Do not use `any`. Bridge extensions are TypeScript and share that `tsc` run. Opt a JS file in with `// @ts-check`.
+JSDoc plus `tsc --noEmit` (`scripts/check-types.mjs`). There is no app build step. Pi types come from `@earendil-works/pi-coding-agent` through JSDoc imports. Use `unknown` and narrow it. Do not use `any`. Bridge extensions are TypeScript and share that `tsc` run. Opt a JS file in with `// @ts-check`.
 
 ## RPC coverage and the fake provider
 
@@ -203,13 +203,20 @@ Every `host_request` op. Data-plane reads are WS `type: "data_request"` (not `ho
 | `cancel_dependency_install` | `dispatch_host_operation` | `control-gateway.cancelDependencyInstall` |
 | `surf_extension_path` | `dispatch_host_operation` | `control-gateway.surfExtensionPath` |
 | `surf_connect` | `dispatch_host_operation` | `control-gateway.surfConnect` |
+| `surf_status` | `dispatch_host_operation` | `control-gateway.surfStatus` |
+| `read_package_config` | `dispatch_host_operation` | `control-gateway.readPackageConfig` |
+| `write_package_config` | `dispatch_host_operation` | `control-gateway.writePackageConfig` |
 | `open_browser_extensions` | `dispatch_host_operation` | `control-gateway.openBrowserExtensions` |
 
 Data-request ops (`data-gateway.js`): `list_files`, `list_sessions`, `list_all_sessions`, `list_launcher_sessions`, `search_sessions`, `cost_dashboard`, `workspace_info`, `read_session_messages`.
 
+`read_session_messages` without a range returns the full array, as before. `tail`, `beforeEntryId`, `aroundEntryId`, and `aroundQuery` return one batch plus `totalMessages`, `messageCount`, `lastEntryId`, and the before-counts. `runtime_snapshot_request` may carry `messageCount` and `lastEntryId`. When Pi is not streaming, compacting, or holding a pending message, and `get_entries` with `since` set to that leaf id returns nothing with the same `leafId`, the snapshot sets `messagesOmitted` and leaves `messages` out. Pi's `messageCount` is the compacted context, not the branch length, so it is never compared with the disk count. The session tree loads its entries when its panel is opened.
+
 Review drafts live in `review-drafts.json` in the app data folder, one list per project path (`review_draft_store.rs`). Review still never writes project files. A git worktree is a normal workspace. SPOPI writes no Pi settings into it, and reads which checkout it belongs to from its `.git` file.
 
 `scripts/check-host-ops.mjs` cross-checks this table against the operation arms in `src-tauri/src/host/server/ops/dispatch.rs` and the gateways.
+
+`read_package_config` and `write_package_config` take a package name. The host resolves the path from its own table and refuses an unknown name or invalid JSON. The file text is not logged. `surf_status` reads Surf's native host manifest; the live connection test runs only when the request asks for it.
 
 The MCP ops run the bundled `pi mcp` CLI and are desktop-only. A successful add or remove fans out `mcp_config_changed`. Bridge ops in `extensions/bridge/project-trust-handlers.ts`: `get_mcp_project_trust`, `trust_project_in_pi` (only `ProjectTrustStore.set`), and `mcp_config_changed` (`scheduleReload`). SPOPI does not write `mcp.json`, `mcp-auth.json`, or `trust.json`.
 
@@ -220,12 +227,16 @@ The MCP ops run the bundled `pi mcp` CLI and are desktop-only. A successful add 
 | `GET /api/files/content` | `http::files::read_file_content` | `safe_join` |
 | `PUT /api/files/content` | `http::files::write_file_content` | mtime guard |
 | `GET /api/files/stat` | `http::files::file_stat` | size and mtime; the editor polls it to follow the disk |
-| `GET /api/git/diff` | `http::git::git_file_diff` | |
+| `POST /api/files/create` | `http::files::create_entry` | `safe_join`; refuses the workspace root, `.git`, and an existing path |
+| `POST /api/files/rename` | `http::files::rename_entry` | `safe_join`; same refusals; case-only renames keep the new spelling |
+| `POST /api/files/delete` | `http::files::delete_entry` | moves the file or folder to the recycle bin |
 | `GET /health` | `http::routes::health` | protocol, bundled Pi version, `appDataScratch` |
 | `GET /health/runtime` | `http::routes::health_runtime` | E2E ready signal |
 | `GET /api/search` | `http::search::search_handler` | ripgrep, then walk |
 
-Websocket Git commands are `git::dispatch` in `src-tauri/src/git/dispatch.rs`.
+Websocket Git commands are `git::dispatch` in `src-tauri/src/git/dispatch.rs`. They run on blocking workers (`spawn_blocking`). A push returns at once and uses its own worker. A read stops after 10 seconds, a write after 30 seconds, a commit after 5 minutes, a push after 2 minutes, and a worktree command after 10 minutes. The host stores no Git snapshot. A commit carries the HEAD and index tree the window last saw, and the host compares those with a fresh read. A mismatch is `staged changed`. A file that is partly staged needs one confirmation (`confirmPartial`) before the commit proceeds.
+
+There is no `GET /api/git/diff`, `GET /api/git/stat`, or `GET /api/workspace-info`. Git status and diffs are websocket commands. `workspace_info` stays a data-request op.
 
 ## Layout intent
 

@@ -362,6 +362,11 @@
   white-space: nowrap;
 }
 
+.app-layout.spopi-shell .live-elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .app-layout.spopi-shell .live-strip .ui-button {
   height: 20px;
   min-height: 20px;

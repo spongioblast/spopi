@@ -11,7 +11,6 @@
 
 import { classifyFilePath } from "./file-classify.js";
 import { createPdfRenderer } from "./file-pdf-preview.js";
-import { createDiffRenderer } from "./file-preview-diff-renderer.js";
 import { createHtmlRenderer } from "./file-preview-html.js";
 import { createImageRenderer } from "./file-preview-image-renderer.js";
 import { createMarkdownRenderer } from "./file-preview-markdown-renderer.js";
@@ -40,7 +39,6 @@ import { createTextRenderer } from "./file-preview-text-renderer.js";
  * @property {(error: unknown) => void} [onError]
  * @property {(path: string | undefined) => string} [rawUrlForPath]
  * @property {string} [renderAs]
- * @property {{ patch?: string } | null} [gitDiff]
  *
  * @typedef {object} RendererUpdateProps
  * @property {string} [mode]
@@ -65,12 +63,8 @@ export function createFileRenderer({
   onError,
   rawUrlForPath,
   renderAs,
-  gitDiff,
 } = {}) {
-  // If a diff is requested and available, return diff renderer
-  if (mode === "diff" && gitDiff) {
-    return createDiffRenderer({ patch: gitDiff.patch || "" });
-  }
+  if (mode === "diff") mode = "preview";
   const classification = classifyFilePath(filePath || "");
   if (renderAs === "markdown" && classification.contentType === "convertible") {
     return createMarkdownRenderer({

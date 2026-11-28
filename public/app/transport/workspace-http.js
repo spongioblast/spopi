@@ -24,6 +24,13 @@
  *
  * @typedef {object} ListDirOptions
  * @property {boolean} [showHidden]
+ *
+ * @typedef {FileRequestOptions & {
+ *   caseSensitive?: boolean,
+ *   wholeWord?: boolean,
+ *   regex?: boolean,
+ *   names?: boolean,
+ * }} SearchRequestOptions
  */
 
 /**
@@ -81,6 +88,44 @@ export function writeFile({
 }
 
 /**
+ * @param {string} path
+ * @param {"file" | "directory"} kind
+ * @param {FileRequestOptions} [options]
+ */
+export function createEntry(path, kind, { workspaceId, fetchImpl = fetch } = {}) {
+  return fetchImpl("/api/files/create", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId, path, kind }),
+  });
+}
+
+/**
+ * @param {string} from
+ * @param {string} to
+ * @param {FileRequestOptions} [options]
+ */
+export function renameEntry(from, to, { workspaceId, fetchImpl = fetch } = {}) {
+  return fetchImpl("/api/files/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId, from, to }),
+  });
+}
+
+/**
+ * @param {string} path
+ * @param {FileRequestOptions} [options]
+ */
+export function deleteEntry(path, { workspaceId, fetchImpl = fetch } = {}) {
+  return fetchImpl("/api/files/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId, path }),
+  });
+}
+
+/**
  * @param {string | null | undefined} path
  * @param {string | null | undefined} [workspaceId]
  */
@@ -89,28 +134,28 @@ export function rawFileUrl(path, workspaceId) {
 }
 
 /**
- * @param {string} path
- * @param {FileRequestOptions} [options]
- */
-function gitDiff(path, { signal, workspaceId, fetchImpl = fetch } = {}) {
-  return fetchImpl(endpoint("/api/git/diff", path, workspaceId), { signal });
-}
-
-/**
- * @param {FileRequestOptions} [options]
- */
-function gitStat({ signal, workspaceId, fetchImpl = fetch } = {}) {
-  return fetchImpl(endpoint("/api/git/stat", null, workspaceId), { signal });
-}
-
-/**
  * @param {string} queryText
- * @param {FileRequestOptions} [options]
+ * @param {SearchRequestOptions} [options]
  */
-export function search(queryText, { workspaceId, signal, fetchImpl = fetch } = {}) {
+export function search(
+  queryText,
+  {
+    workspaceId,
+    signal,
+    fetchImpl = fetch,
+    caseSensitive = false,
+    wholeWord = false,
+    regex = false,
+    names = false,
+  } = {},
+) {
   const params = new URLSearchParams();
   params.set("workspaceId", workspaceId || "");
   params.set("q", queryText);
+  if (caseSensitive) params.set("case", "true");
+  if (wholeWord) params.set("word", "true");
+  if (regex) params.set("regex", "true");
+  if (names) params.set("names", "1");
   return fetchImpl(`/api/search?${params}`, { signal });
 }
 
@@ -155,6 +200,24 @@ export function createFileApi({ workspaceId, listFiles, fetchImpl = fetch } = {}
     },
     /**
      * @param {string} path
+     * @param {"file" | "directory"} kind
+     */
+    createEntry(path, kind) {
+      return createEntry(path, kind, { workspaceId: id(), fetchImpl });
+    },
+    /**
+     * @param {string} from
+     * @param {string} to
+     */
+    renameEntry(from, to) {
+      return renameEntry(from, to, { workspaceId: id(), fetchImpl });
+    },
+    /** @param {string} path */
+    deleteEntry(path) {
+      return deleteEntry(path, { workspaceId: id(), fetchImpl });
+    },
+    /**
+     * @param {string} path
      */
     rawUrlForPath(path) {
       return rawFileUrl(path, id());
@@ -168,34 +231,8 @@ export function createFileApi({ workspaceId, listFiles, fetchImpl = fetch } = {}
       return listFiles(id(), path, showHidden);
     },
     /**
-     * @param {string} path
-     * @param {FileRequestOptions} [options]
-     */
-    gitDiff(path, options = {}) {
-      return gitDiff(path, { ...options, workspaceId: id(), fetchImpl });
-    },
-    /**
-     * @param {string} path
-     * @param {FileRequestOptions} [options]
-     */
-    readGitDiff(path, options) {
-      return this.gitDiff(path, options);
-    },
-    /**
-     * @param {FileRequestOptions} [options]
-     */
-    gitStat(options = {}) {
-      return gitStat({ ...options, workspaceId: id(), fetchImpl });
-    },
-    /**
-     * @param {FileRequestOptions} [options]
-     */
-    readGitStat(options) {
-      return this.gitStat(options);
-    },
-    /**
      * @param {string} queryText
-     * @param {FileRequestOptions} [options]
+     * @param {SearchRequestOptions} [options]
      */
     search(queryText, options = {}) {
       return search(queryText, { ...options, workspaceId: id(), fetchImpl });

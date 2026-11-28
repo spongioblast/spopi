@@ -308,7 +308,11 @@ export function mountPhoneSettings(root, deps = {}) {
     card("settings.phone.devices", [devices]),
   );
   root.replaceChildren(...settingsPage(t("settings.phone.title"), "settings.phone.title", [stack]));
-  const reload = async () => {
+  const phoneTabShown = () => root.classList.contains("active") && !root.closest(".hidden");
+  // The shell mounts every settings page at startup. The firewall check shells
+  // out, so it waits until Phone is shown (`refresh`) or the host reconnects
+  // while that tab is the one on screen.
+  const reload = async ({ includeFirewall = false } = {}) => {
     if (!canHere("devices")) {
       stack.replaceChildren(
         settingsCard("", "", [labelled("p", "settings-help", "settings.phone.desktopOnly")]),
@@ -317,6 +321,7 @@ export function mountPhoneSettings(root, deps = {}) {
     }
     await Promise.all([
       loadAddresses().then(async () => {
+        if (!includeFirewall) return;
         firewall = await get("/api/phone/firewall");
         paintFirewall();
       }),
@@ -328,7 +333,7 @@ export function mountPhoneSettings(root, deps = {}) {
   // starts with phone access off and forgets the pairing code.
   const onReconnect = () => {
     clearQr();
-    void reload();
+    void reload({ includeFirewall: phoneTabShown() });
   };
   document.addEventListener("spopi-host-reconnected", onReconnect);
   // The scanned code is used up, and an allowed phone joins Devices.
@@ -339,8 +344,9 @@ export function mountPhoneSettings(root, deps = {}) {
   document.addEventListener("spopi-phone-claim-settled", onClaimSettled);
   return {
     // The page mounts at startup, often before the host connection is open,
-    // so Settings reloads it each time the tab is shown.
-    refresh: reload,
+    // so Settings reloads it each time the tab is shown. That reload is what
+    // queries the firewall; the mount above does not.
+    refresh: () => reload({ includeFirewall: true }),
     destroy() {
       document.removeEventListener("spopi-host-reconnected", onReconnect);
       document.removeEventListener("spopi-phone-claim-settled", onClaimSettled);

@@ -1,0 +1,24 @@
+/* ABOUTME: Styles the "Pi stopped" notice above the composer. */
+/* ABOUTME: One line of text and the Restart button. It uses the same restart as the hung notice. */
+
+.pi-exit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-1-5);
+  border: 1px solid var(--error);
+  border-radius: var(--radius-md);
+  background: var(--bg-glass);
+  font-size: var(--font-size-sm);
+}
+
+.pi-exit-banner.hidden {
+  display: none;
+}
+
+.pi-exit-banner-text {
+  flex: 1 1 12rem;
+  color: var(--text-primary);
+}

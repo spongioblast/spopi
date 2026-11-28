@@ -1,9 +1,10 @@
 // ABOUTME: Lists skill files shipped inside an installed Pi package.
 // ABOUTME: Manifest ! + - rules filter those files; user settings do not.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { globSync } from "glob";
+import { readJsonFile } from "./json-file.ts";
 import {
   isWithinPackage,
   type PackageSkillCandidate,
@@ -28,7 +29,7 @@ export function readPiManifest(packageRoot: string): { skills?: unknown } | null
   if (!existsSync(pkgJsonPath)) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(pkgJsonPath, "utf-8"));
+    parsed = readJsonFile(pkgJsonPath);
   } catch {
     return null;
   }

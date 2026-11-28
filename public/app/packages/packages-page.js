@@ -2,7 +2,12 @@
 // ABOUTME: Remounts only #extensions-recommended-host so Installed Packages stays intact.
 
 import { extensionsSettingsRefs } from "../settings/extensions-settings.js";
-import { FIRST_RUN_KEY, missingRecommended, RECOMMENDED_PACKAGES } from "./packages-recommended.js";
+import {
+  FIRST_RUN_KEY,
+  missingRecommended,
+  RECOMMENDED_PACKAGES,
+  recommendedInstalled,
+} from "./packages-recommended.js";
 
 /**
  * @typedef {import("./packages-recommended.js").PackageRef} PackageRef
@@ -72,6 +77,8 @@ function paintInstallButton(button, state) {
  * @param {boolean} [options.firstRunDismissed]
  * @param {((source: string) => void | Promise<void>) | null | undefined} [options.onInstall]
  * @param {((sources: string[]) => void | Promise<void>) | null | undefined} [options.onInstallAll]
+ * @param {((item: RecommendedPackage) => void) | null | undefined} [options.onSetup]
+ * @param {((item: RecommendedPackage) => void) | null | undefined} [options.onDetails]
  * @param {string[]} [options.installing]
  * @param {Record<string, string>} [options.installErrors]
  * @param {{ done: number, total: number } | null} [options.progress]
@@ -87,6 +94,8 @@ export function mountExtensionsPanel(
     firstRunDismissed = false,
     onInstall,
     onInstallAll,
+    onSetup,
+    onDetails,
     installing = [],
     installErrors = {},
     progress = null,
@@ -165,7 +174,7 @@ export function mountExtensionsPanel(
     const card = document.createElement("article");
     card.className = "extensions-recommended-card";
     card.dataset.package = item.name;
-    const installed = !missing.some((miss) => miss.name === item.name);
+    const installed = recommendedInstalled(item, packages);
     if (installed) card.classList.add("is-installed");
     const name = document.createElement("strong");
     name.textContent = item.name;
@@ -185,19 +194,44 @@ export function mountExtensionsPanel(
       card.append(hint);
     }
     const busy = installing.includes(item.source);
-    const action = document.createElement("button");
-    action.type = "button";
-    action.className = "ui-button ui-button--sm";
-    paintInstallButton(action, {
-      label: installed ? t("recommended.installed") : t("recommended.install"),
-      busy,
-      busyLabel: t("recommended.installing"),
-      done: 0,
-      total: 1,
-    });
-    action.disabled = installed || busy;
-    if (!installed) action.addEventListener("click", () => void onInstall?.(item.source));
-    card.append(name, why, enables, action);
+    card.append(name, why, enables);
+    if (!installed) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "ui-button ui-button--sm";
+      paintInstallButton(action, {
+        label: t("recommended.install"),
+        busy,
+        busyLabel: t("recommended.installing"),
+        done: 0,
+        total: 1,
+      });
+      action.disabled = busy;
+      action.addEventListener("click", () => void onInstall?.(item.source));
+      card.append(action);
+    } else if (item.guidedSetup) {
+      const setup = document.createElement("button");
+      setup.type = "button";
+      setup.className = "ui-button ui-button--sm";
+      setup.textContent = t("packages.setup.setUp");
+      setup.addEventListener("click", () => onSetup?.(item));
+      card.append(setup);
+    } else {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "ui-button ui-button--sm";
+      action.textContent = t("recommended.installed");
+      action.disabled = true;
+      card.append(action);
+    }
+    if (installed) {
+      const details = document.createElement("button");
+      details.type = "button";
+      details.className = "ui-button ui-button--sm";
+      details.textContent = t("packages.details");
+      details.addEventListener("click", () => onDetails?.(item));
+      card.append(details);
+    }
     const failure = installErrors[item.source];
     if (failure && !busy) {
       const error = document.createElement("p");

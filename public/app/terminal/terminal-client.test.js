@@ -51,7 +51,6 @@ describe("TerminalClient replay", () => {
     const send = vi.fn();
     const tab = fakeTab();
     const client = new TerminalClient({ send, createTab: () => tab });
-    client.setWorkspaceGeneration(0);
     client.applySnapshot(snapshot({ watermark: 2, journal: [] }));
     tab.calls.length = 0;
     send.mockClear();
@@ -80,47 +79,34 @@ describe("TerminalClient replay", () => {
     expect(tab.calls).toEqual(["write:three", "ack:3"]);
   });
 
-  test("commands wait until the workspace generation is known", () => {
+  test("sends a command without a workspace generation", () => {
     const send = vi.fn();
     const client = new TerminalClient({ send, createTab: fakeTab });
-    expect(client.command({ type: "terminal_list" })).toBeNull();
-    expect(send).not.toHaveBeenCalled();
-    client.setWorkspaceGeneration(0);
     client.command({ type: "terminal_list" });
     expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).not.toHaveProperty("workspaceGeneration");
   });
 
   test("a phone without the terminal capability sends no terminal commands", () => {
     const send = vi.fn();
     const client = new TerminalClient({ send, createTab: fakeTab });
-    client.setWorkspaceGeneration(0);
     applyCapabilities(["subscribe", "prompt"]);
     expect(client.command({ type: "terminal_list" })).toBeNull();
     expect(send).not.toHaveBeenCalled();
     applyCapabilities(undefined);
   });
 
-  test("rejects an invalid workspace generation without replacing the current token", () => {
+  test("command wraps payload in a terminal_command envelope", () => {
     const send = vi.fn();
     const client = new TerminalClient({ send, createTab: fakeTab });
-    expect(client.setWorkspaceGeneration(7)).toBe(true);
-    expect(client.setWorkspaceGeneration(-1)).toBe(false);
-    client.command({ type: "terminal_list" });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ workspaceGeneration: 7 }));
-  });
-
-  test("command wraps payload in a terminal_command envelope with generation", () => {
-    const send = vi.fn();
-    const client = new TerminalClient({ send, createTab: fakeTab });
-    client.setWorkspaceGeneration(42);
     client.command({ type: "terminal_input", terminalId: "t1", generation: 1, dataBase64: "" });
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "terminal_command",
-        workspaceGeneration: 42,
         payload: { type: "terminal_input", terminalId: "t1", generation: 1, dataBase64: "" },
       }),
     );
+    expect(send.mock.calls[0][0]).not.toHaveProperty("workspaceGeneration");
   });
 
   test("applyListed rebuilds tabs from descriptors", () => {

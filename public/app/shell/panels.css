@@ -1,7 +1,6 @@
 /* ABOUTME: Search, extensions, tree, context, and home-pane rows. */
 /* ABOUTME: One panel is visible at a time. */
 
-.file-row,
 .change-row,
 .search-hit,
 .session-tree-node {
@@ -14,7 +13,6 @@
   color: var(--text-secondary);
 }
 
-.file-row:hover,
 .search-hit:hover,
 .session-tree-node:hover {
   background: var(--bg-glass-hover);
@@ -46,15 +44,33 @@
 
 .search-hit-file {
   display: block;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
+  margin: 0;
   padding: var(--space-2) var(--space-2) var(--space-0-5);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-primary);
+  font-family: inherit;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
+  line-height: inherit;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.search-hit-file:hover {
+  background: var(--bg-glass-hover);
+}
+
+.search-hit-file:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .search-hit {

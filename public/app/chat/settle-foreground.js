@@ -3,7 +3,17 @@
 
 import { extractRuntimeEventError } from "../session/assistant-error.js";
 import { mountReviewCard } from "./turn-block.js";
-import { mergeTurnFiles } from "./turn-files.js";
+import {
+  addMissingTurnPaths,
+  earlierUserEntryIds,
+  mergeTurnFiles,
+  rememberTurnProjectRoot,
+  turnProjectRoot,
+} from "./turn-files.js";
+import { noteRunWorking } from "./turn-meta.js";
+
+/** pi-workspace-history writes turn-snapshots.json on its own agent_settled, which can land after ours. */
+export const SETTLE_HISTORY_LAG_MS = 750;
 
 /**
  * @typedef {{ path: string, add: number, del: number }} TurnFile
@@ -24,18 +34,31 @@ import { mergeTurnFiles } from "./turn-files.js";
  *   messageRenderer: { renderError: (message: string) => void },
  *   messagesElement: HTMLElement | null,
  *   t: (key: string, params?: Record<string, unknown>) => string,
+ *   reviewTurnSettled?: () => void,
+ *   disarmSteer?: () => void,
+ *   getProjectRoot?: () => Promise<string>,
  * }} deps
  */
 export function createForegroundSettle(deps) {
   const { messagesElement, t } = deps;
   let promptTurnStart = 0;
+  /** Key of the card this run mounted, so a later host answer replaces it. */
+  let mountedKey = "";
+  let settleGeneration = 0;
   /** @type {string | null} */
   let lastShownProviderError = null;
 
-  function promptUserEntryId() {
+  function userEntryIds() {
     const nodes = messagesElement?.querySelectorAll(".message.user[data-entry-id]");
-    const last = nodes && nodes.length > 0 ? nodes[nodes.length - 1] : null;
-    return last instanceof HTMLElement ? last.dataset.entryId || "" : "";
+    if (!nodes) return [];
+    return [...nodes].map((node) =>
+      node instanceof HTMLElement ? node.dataset.entryId || "" : "",
+    );
+  }
+
+  function promptUserEntryId() {
+    const ids = userEntryIds();
+    return ids.length > 0 ? ids[ids.length - 1] : "";
   }
 
   /** @param {unknown} frame */
@@ -44,47 +67,76 @@ export function createForegroundSettle(deps) {
     return typeof id === "string" ? id : "";
   }
 
-  async function readSettledTurnId() {
-    const load = () => {
-      const target = deps.getTarget();
-      return deps.control.shadowHistoryFiles(
-        target.workspaceId || "",
-        target.sessionId || "",
-        "turn",
-      );
-    };
-    const ready = turnIdOf(await load().catch(() => null));
-    if (ready) return ready;
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    return turnIdOf(await load().catch(() => null));
+  /** @param {unknown} frame */
+  function hostPaths(frame) {
+    const files = /** @type {{ files?: { path?: string }[] }} */ (frame)?.files;
+    if (!Array.isArray(files)) return [];
+    return files.map((file) => (typeof file?.path === "string" ? file.path : "")).filter(Boolean);
+  }
+
+  async function projectRoot() {
+    try {
+      const root = (await deps.getProjectRoot?.()) || turnProjectRoot();
+      if (root) rememberTurnProjectRoot(root);
+      return root || "";
+    } catch {
+      return turnProjectRoot();
+    }
   }
 
   /**
    * @param {TurnFile[]} files
-   * @param {string} pending
+   * @param {string} userEntryId
+   * @param {string[]} fallbackEntryIds
    */
-  async function rekeyTurnReviewCard(files, pending) {
-    const id = await readSettledTurnId();
-    if (!id || pending !== `turn:pending-${promptTurnStart}`) return;
-    const key = `turn:${id}`;
-    const placed = messagesElement?.querySelector(`[data-review-key="${CSS.escape(key)}"]`);
-    if (placed) {
-      const stale = messagesElement?.querySelector(`[data-review-key="${CSS.escape(pending)}"]`);
-      stale?.closest(".turn-block-files")?.remove();
-      return;
-    }
-    mountReviewCard(messagesElement, { files, userEntryId: id, key, pendingKey: pending }, t);
+  function placeTurnCard(files, userEntryId, fallbackEntryIds) {
+    if (files.length === 0) return;
+    const pending = `turn:pending-${promptTurnStart}`;
+    const key = userEntryId ? `turn:${userEntryId}` : pending;
+    const pendingKey = mountedKey && mountedKey !== key ? mountedKey : pending;
+    mountReviewCard(messagesElement, { files, userEntryId, key, pendingKey, fallbackEntryIds }, t);
+    mountedKey = key;
   }
 
   function mountTurnReviewCard() {
-    const files = mergeTurnFiles(deps.getTurns().slice(promptTurnStart));
-    if (files.length === 0) return;
+    const files = mergeTurnFiles(deps.getTurns().slice(promptTurnStart), turnProjectRoot());
     const known = promptUserEntryId();
-    const pending = `turn:pending-${promptTurnStart}`;
-    const key = known ? `turn:${known}` : pending;
-    if (messagesElement?.querySelector(`[data-review-key="${CSS.escape(key)}"]`)) return;
-    mountReviewCard(messagesElement, { files, userEntryId: known, key, pendingKey: pending }, t);
-    if (!known) void rekeyTurnReviewCard(files, pending);
+    placeTurnCard(files, known, earlierUserEntryIds(userEntryIds(), known));
+  }
+
+  /**
+   * @param {number} generation
+   * @param {string} sessionId
+   */
+  async function catchUpSettledTurn(generation, sessionId) {
+    const still = () =>
+      generation === settleGeneration && (deps.getTarget().sessionId || "") === sessionId;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_HISTORY_LAG_MS));
+    if (!still()) return;
+    /** @type {unknown} */
+    let frame = null;
+    try {
+      const target = deps.getTarget();
+      frame = await deps.control.shadowHistoryFiles(
+        target.workspaceId || "",
+        target.sessionId || "",
+        "turn",
+      );
+    } catch {
+      frame = null;
+    }
+    if (!still()) return;
+    const root = await projectRoot();
+    if (!still()) return;
+    const id = turnIdOf(frame);
+    const known = id || promptUserEntryId();
+    const files = addMissingTurnPaths(
+      mergeTurnFiles(deps.getTurns().slice(promptTurnStart), root),
+      hostPaths(frame),
+      root,
+    );
+    placeTurnCard(files, known, earlierUserEntryIds(userEntryIds(), known));
+    deps.reviewTurnSettled?.();
   }
 
   /** @param {unknown} [event] */
@@ -100,6 +152,7 @@ export function createForegroundSettle(deps) {
 
   /** @param {unknown} [event] */
   function settle(event) {
+    deps.disarmSteer?.();
     deps.setStatus("connected");
     deps.contextUsage.setWorking(false);
     deps.getSidebar()?.setStreaming?.(deps.getTarget().sessionId, false);
@@ -108,9 +161,13 @@ export function createForegroundSettle(deps) {
     const gitPanel = deps.gitPanel?.panel;
     if (gitPanel && !gitPanel.notGitRepo) void gitPanel.refresh();
     deps.files.hooks.onSettled();
+    noteRunWorking(false);
     mountTurnReviewCard();
     showProviderErrorIfNeeded(event);
     deps.modelConfigRefresh.onSettled();
+    deps.reviewTurnSettled?.();
+    const generation = ++settleGeneration;
+    void catchUpSettledTurn(generation, deps.getTarget().sessionId || "");
   }
 
   return {
@@ -122,6 +179,7 @@ export function createForegroundSettle(deps) {
     },
     markTurnStart: () => {
       promptTurnStart = deps.getTurns().length;
+      mountedKey = "";
     },
   };
 }

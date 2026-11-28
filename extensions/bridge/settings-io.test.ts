@@ -1,11 +1,11 @@
 // ABOUTME: Two settings writers racing through the shared lock keep both updates.
 // ABOUTME: The lock directory matches Pi's SettingsManager protocol.
 
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { updateSettingsFile } from "./settings-io";
+import { readConfigFile, updateSettingsFile, writeConfigFile } from "./settings-io";
 
 describe("settings lock", () => {
   it("keeps both increments when two writers race", async () => {
@@ -20,5 +20,16 @@ describe("settings lock", () => {
       ),
     );
     expect(JSON.parse(readFileSync(settingsPath, "utf8"))).toEqual({ n: 2 });
+  });
+});
+
+describe("config editor files", () => {
+  it("hands the editor text without a byte order mark, so saving it back is valid JSON", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spopi-config-bom-"));
+    const modelsPath = join(dir, "models.json");
+    writeFileSync(modelsPath, '\ufeff{ "providers": {} }');
+    const { content } = readConfigFile(modelsPath, "{}");
+    expect(content).toBe('{ "providers": {} }');
+    expect(() => writeConfigFile(modelsPath, content)).not.toThrow();
   });
 });

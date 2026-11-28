@@ -16,6 +16,7 @@ import {
 import { stat as asyncStat, mkdir, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readJsonFile, stripBom } from "./json-file";
 import type { ConfigContext } from "./paths";
 import { agentConfigPath, asString, PROJECT_CONFIG_DIR_NAME } from "./paths";
 
@@ -57,7 +58,7 @@ export function migrateLegacySkills(settings: Record<string, unknown>): Record<s
 
 export function readSettingsObject(settingsPath: string): Record<string, unknown> {
   try {
-    const text = readFileSync(settingsPath, "utf-8");
+    const text = stripBom(readFileSync(settingsPath, "utf-8"));
     const parsed: unknown = JSON.parse(text);
     if (!isPlainObject(parsed)) {
       throw new Error(`Pi settings must be a JSON object: ${settingsPath}`);
@@ -192,7 +193,7 @@ export function readSettingsRecord(filePath: string): Record<string, unknown> {
   if (!existsSync(filePath)) return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    parsed = readJsonFile(filePath);
   } catch (error) {
     throw new Error(
       `Pi settings at ${filePath} must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
@@ -208,7 +209,7 @@ export function readConfigFile(
   filePath: string,
   fallback: string,
 ): { content: string; path: string } {
-  const content = existsSync(filePath) ? readFileSync(filePath, "utf8") : fallback;
+  const content = existsSync(filePath) ? stripBom(readFileSync(filePath, "utf8")) : fallback;
   return { content, path: filePath };
 }
 

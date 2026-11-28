@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "../i18n/i18n.js";
+import { applyCapabilities } from "./capabilities.js";
 import { FIRST_RUN_DISMISSED_KEY, maybeShowFirstRun } from "./first-run.js";
 
 const enMessages = JSON.parse(readFileSync(join(process.cwd(), "public/locales/en.json"), "utf8"));
@@ -51,29 +52,23 @@ describe("first-run note", () => {
   it("stays hidden when the preference cannot be read", async () => {
     const prefs = preferences();
     prefs.get.mockRejectedValue(new Error("offline"));
-    const shown = await maybeShowFirstRun({
-      preferences: prefs,
-      container,
-      sleep: async () => {},
-    });
+    const shown = await maybeShowFirstRun({ preferences: prefs, container });
     expect(shown).toBe(false);
-    expect(prefs.get).toHaveBeenCalledTimes(10);
+    expect(prefs.get).toHaveBeenCalledTimes(1);
     expect(prefs.set).not.toHaveBeenCalled();
   });
 
-  it("retries a failed preference read and then shows the note", async () => {
-    const prefs = preferences(null);
-    prefs.get
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce(null);
-    const shown = await maybeShowFirstRun({
-      preferences: prefs,
-      container,
-      sleep: async () => {},
-    });
-    expect(shown).toBe(true);
-    expect(prefs.get).toHaveBeenCalledTimes(3);
+  it("stays hidden on a paired phone, which cannot set up the desktop", async () => {
+    applyCapabilities(["subscribe", "data_read", "host_read", "runtime"]);
+    try {
+      const prefs = preferences();
+      const shown = await maybeShowFirstRun({ preferences: prefs, container });
+      expect(shown).toBe(false);
+      expect(container.querySelector(".dialog")).toBeNull();
+      expect(prefs.set).not.toHaveBeenCalled();
+    } finally {
+      applyCapabilities(undefined);
+    }
   });
 
   it("a Settings button keeps the note, which comes back when Settings closes", async () => {

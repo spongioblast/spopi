@@ -13,7 +13,7 @@ describe("mountExtensionsPanel", () => {
       onInstall: (source) => installed.push(source),
     });
     const rows = [...root.querySelectorAll(".extensions-recommended-card")];
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(4);
     expect(rows[0].textContent).toContain("packages.recommended.checkpoints.why");
     expect(rows[0].querySelector("button")?.disabled).toBe(true);
     expect(rows[1].querySelector("button")?.disabled).toBe(false);
@@ -45,10 +45,10 @@ describe("mountExtensionsPanel", () => {
     const mounted = mountExtensionsPanel(document.getElementById("host"), {
       packages: [{ source: "npm:pi-workspace-history" }],
     });
-    expect(mounted.missingCount).toBe(5);
+    expect(mounted.missingCount).toBe(2);
     const badge = document.getElementById("extensions-missing-badge");
     expect(badge.hidden).toBe(false);
-    expect(badge.textContent).toBe("5");
+    expect(badge.textContent).toBe("2");
   });
 
   it("shows a first-run card that installs missing packages", () => {
@@ -67,10 +67,10 @@ describe("mountExtensionsPanel", () => {
     const root = document.createElement("div");
     mountExtensionsPanel(root, {
       packages: [],
-      installing: ["npm:@pify/worktree"],
+      installing: ["npm:pi-web-access"],
       progress: { done: 0, total: 1 },
     });
-    const card = root.querySelector('[data-package="@pify/worktree"]');
+    const card = root.querySelector('[data-package="pi-web-access"]');
     const bar = card?.querySelector("[role='progressbar']");
     expect(bar).toBeTruthy();
     expect(bar?.getAttribute("aria-label")).toBe("recommended.installing");
@@ -82,11 +82,50 @@ describe("mountExtensionsPanel", () => {
     const root = document.createElement("div");
     mountExtensionsPanel(root, {
       packages: [],
-      installErrors: { "npm:@pify/worktree": "npm is not installed" },
+      installErrors: { "npm:pi-web-access": "npm is not installed" },
     });
-    const card = root.querySelector('[data-package="@pify/worktree"]');
+    const card = root.querySelector('[data-package="pi-web-access"]');
     expect(card?.querySelector(".pkg-install-error")?.textContent).toBe("npm is not installed");
     expect(card?.querySelector("button")?.disabled).toBe(false);
+  });
+
+  it("lists Surf but leaves it out of Install all and the missing count", () => {
+    const root = document.createElement("div");
+    /** @type {string[] | undefined} */
+    let batch;
+    const mounted = mountExtensionsPanel(root, {
+      packages: [],
+      onInstallAll: (sources) => {
+        batch = sources;
+      },
+    });
+    expect(root.querySelector('[data-package="surf-cli"]')).toBeTruthy();
+    expect(mounted?.missingCount).toBe(3);
+    expect(mounted?.missing.map((item) => item.name)).not.toContain("surf-cli");
+    root.querySelector(".extensions-first-run .ui-button")?.click();
+    expect(batch).toEqual(["npm:pi-workspace-history", "npm:pi-subagents", "npm:pi-web-access"]);
+  });
+
+  it("opens setup from the Surf card and details from an installed package", () => {
+    const root = document.createElement("div");
+    const setups = [];
+    const details = [];
+    mountExtensionsPanel(root, {
+      packages: [{ packageName: "surf-cli" }, { packageName: "pi-web-access" }],
+      onSetup: (item) => setups.push(item.source),
+      onDetails: (item) => details.push(item.name),
+    });
+    const surf = root.querySelector('[data-package="surf-cli"]');
+    [...(surf?.querySelectorAll("button") || [])]
+      .find((button) => button.textContent === "packages.setup.setUp")
+      ?.click();
+    expect(setups).toEqual(["npm:surf-cli"]);
+    const web = root.querySelector('[data-package="pi-web-access"]');
+    expect(web?.textContent).toContain("recommended.installed");
+    [...(web?.querySelectorAll("button") || [])]
+      .find((button) => button.textContent === "packages.details")
+      ?.click();
+    expect(details).toEqual(["pi-web-access"]);
   });
 
   it("installs every missing package from the first-run button", () => {

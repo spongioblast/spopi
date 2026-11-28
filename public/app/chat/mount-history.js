@@ -2,7 +2,7 @@
 // ABOUTME: Hydrate feeds the session runtime, then reconciles the composer model and cost.
 
 import { getLastModel } from "../composer/last-model-store.js";
-import { registerQueueSendNow } from "../composer/queued-messages.js";
+import { registerQueueSendNow, registerQueueSteer } from "../composer/queued-messages.js";
 import { extractAssistantError } from "../session/assistant-error.js";
 import { reconcileSnapshotTarget } from "../session/bootstrap-target.js";
 import { findLatestAssistantUsage } from "../session/context-usage.js";
@@ -17,11 +17,15 @@ import {
   summarizeProcessGroup,
 } from "../ui/process-group.js";
 import { randomId } from "../utils/random-id.js";
-import { currentPiFollowUpCount, removeHeldFollowUp } from "./follow-up-hold.js";
+import { currentPiFollowUpCount, restoreFollowUp, takeHeldFollowUpAt } from "./follow-up-hold.js";
 import { createHistoryRenderer } from "./history-render.js";
+import { runClockFromSnapshot } from "./live-clock.js";
+import { mountedLiveStrip } from "./live-strip.js";
 import { onNextSettled } from "./on-next-settled.js";
 import { registerRetryAbort, registerRetryBanner } from "./retry-banner.js";
-import { interruptWithQueued } from "./stop-run.js";
+import { cancelQueuedMessage, interruptWithQueued } from "./stop-run.js";
+import { rememberTurnProjectRoot } from "./turn-files.js";
+import { registerRestoreAction, setRestoreMessages } from "./turn-meta.js";
 
 let transcriptMarked = false;
 
@@ -58,6 +62,7 @@ function markFirstTranscript() {
  *     workspaceId?: string,
  *     instanceId?: string,
  *   },
+ *   loadHistoryPage?: (workspaceId: string, sessionId: string, query: Record<string, unknown>) => Promise<unknown>,
  *   applyActiveSearchHighlight: (options?: { scrollToFirst?: boolean }) => number,
  *   getLiveProcessGroup: () => ProcessDetailsGroup | null,
  *   setLiveProcessGroup: (group: ProcessDetailsGroup | null) => void,
@@ -74,12 +79,14 @@ function markFirstTranscript() {
  *   composerModel: { contextWindow?: unknown },
  *   runtime: unknown,
  *   hydrateHeaderSessionStats: () => void,
+ *   getProjectRoot?: () => Promise<string>,
  *   late: {
  *     adoptTarget: (target: unknown) => Promise<void> | void,
  *     dispatchSnapshot: (snapshot: {
  *       messages: import("./transcript-reducer.js").TranscriptMessage[],
  *       sequence?: number,
  *       streaming?: boolean,
+ *       historyPage?: unknown,
  *     }) => void,
  *     updateComposerModel: (model: unknown) => void,
  *     updateComposerThinking: (level: unknown) => void,
@@ -95,6 +102,7 @@ export function mountHistory({
   toolRenderer,
   t,
   getTarget,
+  loadHistoryPage,
   applyActiveSearchHighlight,
   getLiveProcessGroup,
   setLiveProcessGroup,
@@ -107,6 +115,7 @@ export function mountHistory({
   composerModel,
   runtime,
   hydrateHeaderSessionStats,
+  getProjectRoot,
   late,
 }) {
   /**
@@ -116,6 +125,16 @@ export function mountHistory({
   function logMessagesDom(label, extra = {}) {
     logMessagesDomFor(messagesElement, label, extra);
   }
+
+  setRestoreMessages(messagesElement);
+  registerRestoreAction((command) => {
+    const request =
+      /** @type {{ request?: (cmd: object, target: unknown, options?: object) => unknown }} */ (
+        runtime
+      ).request;
+    if (!request) return;
+    void request({ type: "prompt", message: command }, getTarget(), { idempotencyKey: randomId() });
+  });
 
   const historyRenderer = createHistoryRenderer({
     workbench,
@@ -129,6 +148,13 @@ export function mountHistory({
     logMessagesDom,
     t,
     getSessionId: () => getTarget().sessionId,
+    loadHistoryPage: (/** @type {Record<string, unknown>} */ query) => {
+      const target = getTarget();
+      if (!target?.workspaceId || !target.sessionId || typeof loadHistoryPage !== "function") {
+        return Promise.resolve(null);
+      }
+      return loadHistoryPage(target.workspaceId, target.sessionId, query);
+    },
     applyActiveSearchHighlight,
     extractAssistantError,
     getLiveProcessGroup,
@@ -143,6 +169,9 @@ export function mountHistory({
   registerRetryBanner(retryRoot, t);
   registerQueueSendNow((item) => {
     void sendQueuedNow(runtime, getTarget, item);
+  });
+  registerQueueSteer((item) => {
+    void steerQueued(runtime, getTarget, item);
   });
   registerRetryAbort(() => {
     const request =
@@ -214,20 +243,42 @@ export function mountHistory({
         : null,
     });
     await late.adoptTarget(reconcileSnapshotTarget(target, snapshot.target));
-    const messages = chooseHydrationMessages(snapshot.state.messages, "snapshot");
+    const diskHistory = getDiskHistoryFallback();
+    const omitted = snapshot.state?.messagesOmitted === true;
+    const diskPage =
+      omitted && diskHistory != null && diskHistory.sessionId === target.sessionId
+        ? diskHistory
+        : null;
+    const messages = diskPage
+      ? (diskPage.messages ?? [])
+      : chooseHydrationMessages(snapshot.state.messages, "snapshot");
     const pi = snapshot.state.pi ?? {};
+    if (typeof getProjectRoot === "function") {
+      const root = await getProjectRoot().catch(() => "");
+      if (typeof root === "string" && root) rememberTurnProjectRoot(root);
+    }
+    const clock = runClockFromSnapshot(snapshot);
     late.dispatchSnapshot({
       messages: /** @type {import("./transcript-reducer.js").TranscriptMessage[]} */ (messages),
       sequence: typeof snapshot.sequence === "number" ? snapshot.sequence : 0,
-      streaming: pi.isStreaming === true,
+      streaming: clock.running,
+      historyPage: diskPage,
     });
     markFirstTranscript();
     todoMirrorPanel.hydrateFromMessages(messages);
     convNav.rebuild();
-    setStatus(pi.isStreaming ? "working" : "connected");
+    setStatus(clock.running ? "working" : "connected");
     void refreshPiPackages().then(() => workbench.refreshPackages?.());
-    contextUsage.setWorking(Boolean(pi.isStreaming));
+    contextUsage.setWorking(clock.running);
     if (pi.isStreaming) showLiveProcessIndicator();
+    const live = mountedLiveStrip();
+    if (clock.running) {
+      // No run start on the snapshot: count from the switch instead of the prompt.
+      live?.begin(clock.startedAt ?? Date.now());
+      live?.show(t("chat.live.working"));
+    } else {
+      live?.hide();
+    }
     contextUsage.setCompacting(snapshot.state.compaction?.status === "running");
     // Fresh sessions (no history) show the stored last model straight away so the
     // composer never flashes pi's built-in default; the sync then switches Pi to it
@@ -274,44 +325,120 @@ export function mountHistory({
 }
 
 /**
- * Send now: stop the running reply, send this text as a prompt, keep the rest queued.
- * A failed prompt puts all the text back into the composer.
- *
+ * @param {unknown} runtime
+ * @returns {{ request: (payload: object, target?: unknown, opts?: unknown) => Promise<unknown> }}
+ */
+function requestOf(runtime) {
+  const request =
+    /** @type {{ request?: (payload: object, target?: unknown, opts?: unknown) => Promise<unknown> }} */ (
+      runtime
+    ).request;
+  if (!request) throw new Error("Runtime request is unavailable");
+  return { request: request.bind(runtime) };
+}
+
+/**
+ * @param {unknown} target
+ */
+function sessionIdOf(target) {
+  return target && typeof target === "object" && "sessionId" in target
+    ? String(/** @type {{ sessionId?: string }} */ (target).sessionId ?? "")
+    : "";
+}
+
+/**
+ * Steer one queued follow-up into the running turn. A held row keeps its images.
+ * Pi's own follow-up is removed first, then sent as a steer.
  * @param {unknown} runtime
  * @param {() => unknown} getTarget
  * @param {{ kind?: string, index?: number, message?: string }} item
  */
-async function sendQueuedNow(runtime, getTarget, item) {
+async function steerQueued(runtime, getTarget, item) {
   const target = getTarget();
-  const sessionId =
-    target && typeof target === "object" && "sessionId" in target
-      ? String(/** @type {{ sessionId?: string }} */ (target).sessionId ?? "")
-      : "";
-  const held =
-    item?.kind === "follow_up" &&
-    removeHeldFollowUp(sessionId, item.index ?? -1, currentPiFollowUpCount(), item.message);
-  await interruptWithQueued(
-    /** @type {Parameters<typeof interruptWithQueued>[0]} */ ({
-      runtime,
-      target,
-      item,
-      force: Boolean(held),
-      randomId,
-      waitSettled: () =>
-        new Promise((resolve) => {
-          const timer = setTimeout(resolve, 5000);
-          onNextSettled(() => {
-            clearTimeout(timer);
-            resolve(undefined);
-          });
-        }),
-      onFailed: (text) => {
-        const input = composerChromeRefs().messageInput;
-        if (!(input instanceof HTMLTextAreaElement)) return;
-        const draft = input.value.trim();
-        input.value = draft ? `${draft}\n\n${text}` : text;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      },
-    }),
-  ).catch((error) => console.error("[queue] send now failed", error));
+  const sessionId = sessionIdOf(target);
+  const local = (item.index ?? -1) - currentPiFollowUpCount();
+  const taken =
+    item?.kind === "follow_up" ? takeHeldFollowUpAt(sessionId, local, item.message) : undefined;
+  const { request } = requestOf(runtime);
+  if (taken) {
+    try {
+      await request(
+        {
+          type: "steer",
+          message: taken.message,
+          ...(taken.images?.length ? { images: taken.images } : {}),
+        },
+        target,
+        { idempotencyKey: randomId() },
+      );
+    } catch (error) {
+      restoreFollowUp(sessionId, taken);
+      console.error("[queue] steer failed", error);
+    }
+    return;
+  }
+  try {
+    await cancelQueuedMessage(
+      /** @type {Parameters<typeof cancelQueuedMessage>[0]} */ ({
+        runtime,
+        target,
+        item,
+        randomId,
+      }),
+    );
+    await request({ type: "steer", message: String(item.message ?? "") }, target, {
+      idempotencyKey: randomId(),
+    });
+  } catch (error) {
+    console.error("[queue] steer failed", error);
+  }
+}
+
+/**
+ * Send now on a held row. Exported so an idle session after reload can be tested.
+ * @param {unknown} runtime
+ * @param {() => unknown} getTarget
+ * @param {{ kind?: string, index?: number, message?: string, images?: unknown[] }} item
+ */
+export async function sendQueuedNow(runtime, getTarget, item) {
+  const target = getTarget();
+  const sessionId = sessionIdOf(target);
+  const local = (item.index ?? -1) - currentPiFollowUpCount();
+  const taken =
+    item?.kind === "follow_up" ? takeHeldFollowUpAt(sessionId, local, item.message) : undefined;
+  let restored = false;
+  try {
+    await interruptWithQueued(
+      /** @type {Parameters<typeof interruptWithQueued>[0]} */ ({
+        runtime,
+        target,
+        item: taken ? { ...item, message: taken.message, images: taken.images } : item,
+        force: Boolean(taken),
+        randomId,
+        waitSettled: () =>
+          new Promise((resolve) => {
+            const timer = setTimeout(resolve, 5000);
+            onNextSettled(() => {
+              clearTimeout(timer);
+              resolve(undefined);
+            });
+          }),
+        onFailed: (text) => {
+          if (taken) {
+            restoreFollowUp(sessionId, taken);
+            restored = true;
+            return;
+          }
+          const input = composerChromeRefs().messageInput;
+          if (!(input instanceof HTMLTextAreaElement)) return;
+          const draft = input.value.trim();
+          input.value = draft ? `${draft}\n\n${text}` : text;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+      }),
+    );
+  } catch (error) {
+    if (taken && !restored) restoreFollowUp(sessionId, taken);
+    console.error("[queue] send now failed", error);
+  }
 }

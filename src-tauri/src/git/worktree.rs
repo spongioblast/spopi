@@ -1,5 +1,5 @@
 // ABOUTME: Creates, merges, and removes a git worktree for the sidebar.
-// ABOUTME: Git remains the list. The folder layout matches @pify/worktree.
+// ABOUTME: The folder is ~/.worktrees/<project>/<branch>. Git remains the list.
 
 use super::{git, git_command, run_git, GitService, GIT_WORKTREE_DEADLINE};
 use std::ffi::OsString;
@@ -220,13 +220,22 @@ impl GitService {
                 conflicts: Vec::new(),
             });
         }
-        let conflicts =
-            git(primary, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-        let names: Vec<String> = String::from_utf8_lossy(&conflicts)
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
+        let conflicts = git(
+            primary,
+            &[
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--name-only",
+                "-z",
+                "--diff-filter=U",
+            ],
+        )
+        .unwrap_or_default();
+        let names: Vec<String> = conflicts
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
             .collect();
         if names.is_empty() {
             return Err(git_error(&stderr, "Cannot merge the worktree"));

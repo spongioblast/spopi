@@ -80,6 +80,8 @@ export class ExtensionUiHost {
   #queues = new Map();
   /** @type {Map<string, InFlightEntry>} */
   #inFlight = new Map(); // sessionId → { abort(), target, request }
+  /** @type {((sessionId: string, pending: boolean) => void) | null} */
+  #onPending = null;
   /** @type {ExtensionUiRuntime} */
   #runtime;
   /** @type {ShowDialogFn} */
@@ -114,14 +116,57 @@ export class ExtensionUiHost {
   }
 
   /**
-   * Another client already answered. Close the prompt and do not respond again.
+   * The sidebar mark follows the background queue. The foreground row has no mark.
+   * @param {(sessionId: string, pending: boolean) => void} listener
+   */
+  setPendingListener(listener) {
+    this.#onPending = listener;
+  }
+
+  /**
+   * @param {string} sessionId
+   */
+  #notePending(sessionId) {
+    if (!sessionId) return;
+    const pending = sessionId !== this.#foregroundSessionId && this.hasPending(sessionId);
+    this.#onPending?.(sessionId, pending);
+  }
+
+  /**
+   * Drop every queued prompt with this id. The host already accepted an answer.
    * @param {string} id
+   * @returns {Set<string>}
+   */
+  #dropQueued(id) {
+    /** @type {Set<string>} */
+    const affected = new Set();
+    for (const [sessionId, queue] of this.#queues) {
+      const next = queue.filter((pending) => pending.request.id !== id);
+      if (next.length === queue.length) continue;
+      affected.add(sessionId);
+      if (next.length === 0) this.#queues.delete(sessionId);
+      else this.#queues.set(sessionId, next);
+    }
+    return affected;
+  }
+
+  /**
+   * Another client already answered. Close the prompt and do not respond again.
+   * True only when the open foreground prompt was the one resolved.
+   * @param {string} id
+   * @returns {boolean}
    */
   resolveFromHost(id) {
-    for (const inFlight of this.#inFlight.values()) {
+    const affected = this.#dropQueued(id);
+    let resolvedForeground = false;
+    for (const [sessionId, inFlight] of this.#inFlight) {
       if (inFlight.request.id !== id) continue;
       inFlight.abort({ resolved: true });
+      if (sessionId === this.#foregroundSessionId) resolvedForeground = true;
+      affected.add(sessionId);
     }
+    for (const sessionId of affected) this.#notePending(sessionId);
+    return resolvedForeground;
   }
 
   /**
@@ -158,6 +203,7 @@ export class ExtensionUiHost {
         )
         .catch(() => {});
     }
+    this.#notePending(sessionId);
   }
 
   /**
@@ -200,6 +246,35 @@ export class ExtensionUiHost {
    *   clear the messages container before the inline card is inserted; then
    *   call flushForegroundQueue() after the final render pass.
    */
+  /**
+   * A temporary id and Pi's id are the same chat. Move its prompt with it.
+   * @param {string} fromId
+   * @param {string} toId
+   */
+  rekeySession(fromId, toId) {
+    if (!fromId || !toId || fromId === toId) return;
+    const queued = this.#queues.get(fromId);
+    if (queued?.length) {
+      this.#queues.delete(fromId);
+      for (const item of queued) item.target = { ...item.target, sessionId: toId };
+      const dest = this.#queues.get(toId) ?? [];
+      this.#queues.set(toId, dest.concat(queued));
+    }
+    const inFlight = this.#inFlight.get(fromId);
+    if (inFlight && !this.#inFlight.has(toId)) {
+      this.#inFlight.delete(fromId);
+      inFlight.target = { ...inFlight.target, sessionId: toId };
+      this.#inFlight.set(toId, inFlight);
+    }
+    if (this.#foregroundSessionId === fromId) this.#foregroundSessionId = toId;
+    this.#notePending(fromId);
+    this.#notePending(toId);
+  }
+
+  /**
+   * @param {string} sessionId
+   * @param {{ flush?: boolean }} [options]
+   */
   async setForegroundSession(sessionId, { flush = true } = {}) {
     const oldId = this.#foregroundSessionId;
     this.#foregroundSessionId = sessionId;
@@ -208,7 +283,9 @@ export class ExtensionUiHost {
     if (oldId && oldId !== sessionId) {
       const inFlight = this.#inFlight.get(oldId);
       if (inFlight) this.#requeueInFlight(oldId, inFlight);
+      this.#notePending(oldId);
     }
+    this.#notePending(sessionId);
     if (flush) await this.flushForegroundQueue();
   }
 
@@ -242,6 +319,7 @@ export class ExtensionUiHost {
     const queue = this.#queues.get(sessionId) ?? [];
     this.#queues.delete(sessionId);
     for (const pending of queue) await this.#showAndRespond(pending.target, pending.request);
+    this.#notePending(sessionId);
   }
 
   /**
@@ -257,6 +335,7 @@ export class ExtensionUiHost {
         const queue = this.#queues.get(target.sessionId) ?? [];
         queue.push({ target: structuredClone(target), request: structuredClone(request) });
         this.#queues.set(target.sessionId, queue);
+        this.#notePending(target.sessionId);
         return;
       }
       await this.#showAndRespond(target, request);
@@ -312,6 +391,7 @@ export class ExtensionUiHost {
         pending.target,
       );
     }
+    this.#notePending(target.sessionId);
   }
 
   /**
@@ -348,6 +428,9 @@ export class ExtensionUiHost {
             : cancel
               ? "respond"
               : "requeueAfter";
+        if (resolved && this.#inFlight.get(target.sessionId) === inFlight) {
+          this.#inFlight.delete(target.sessionId);
+        }
         const dismiss = triggerDismiss;
         if (dismiss) dismiss();
       },
@@ -372,6 +455,7 @@ export class ExtensionUiHost {
       const queue = this.#queues.get(target.sessionId) ?? [];
       queue.unshift({ target: structuredClone(target), request: structuredClone(request) });
       this.#queues.set(target.sessionId, queue);
+      this.#notePending(target.sessionId);
       return;
     }
     const response = {

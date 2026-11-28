@@ -83,6 +83,8 @@ export function buildDigest(input: {
   totalBytes: number;
   totalLines: number | null;
   lines: DigestLines;
+  /** Set when Pi truncated the result and could not save the full output. Becomes the first line. */
+  unsavedFullOutput?: string | null;
 }): string {
   const { head, tail, omitted } = input.lines;
   const size =
@@ -93,8 +95,12 @@ export function buildDigest(input: {
     omitted === 0
       ? "Every line is below, long lines cut short"
       : `The first ${head.length} and last ${tail.length} lines are below`;
+  const kept = input.unsavedFullOutput
+    ? `[Truncated output (${size}) saved to ${input.relativePath}. ${shown}; read or search that file for the rest.]`
+    : `[Long output (${size}), saved in full to ${input.relativePath}. ${shown}; read or search that file for the rest.]`;
   const parts = [
-    `[Long output (${size}), saved in full to ${input.relativePath}. ${shown}; read or search that file for the rest.]`,
+    ...(input.unsavedFullOutput ? [`Full output was not saved: ${input.unsavedFullOutput}`] : []),
+    kept,
     ...head,
   ];
   if (omitted !== 0) {

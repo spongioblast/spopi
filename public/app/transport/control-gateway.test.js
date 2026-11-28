@@ -292,6 +292,30 @@ describe("HostControlGateway", () => {
     await expect(response).resolves.toEqual({ deleted: ["s-1"], errors: ["s-2"] });
   });
 
+  it("sends a request only after the connection is ready", async () => {
+    const adapter = createInMemoryRuntimeAdapter();
+    /** @type {() => void} */
+    let resolveReady = () => {};
+    const ready = new Promise((resolve) => {
+      resolveReady = resolve;
+    });
+    const control = new HostControlGateway(adapter, { ready: () => ready });
+    const pending = control.listPiPackages();
+    await Promise.resolve();
+    expect(adapter.takeSent()).toBeUndefined();
+    resolveReady();
+    await Promise.resolve();
+    const sent = adapter.takeSent();
+    expect(sent).toMatchObject({ type: "host_request", operation: "list_pi_packages" });
+    adapter.receive({
+      type: "host_response",
+      requestId: sent.requestId,
+      operation: "list_pi_packages",
+      packages: [],
+    });
+    await expect(pending).resolves.toEqual([]);
+  });
+
   it("rejects pending requests on disconnect", async () => {
     const adapter = createInMemoryRuntimeAdapter();
     const control = new HostControlGateway(adapter);

@@ -6,9 +6,7 @@ use super::*;
 impl GitService {
     pub fn log(
         &self,
-        _owner: &str,
         root: &Path,
-        _generation: u64,
         limit: usize,
         before: Option<&str>,
     ) -> Result<GitLogResponse, String> {
@@ -62,13 +60,7 @@ impl GitService {
         })
     }
 
-    pub fn log_detail(
-        &self,
-        _owner: &str,
-        root: &Path,
-        _generation: u64,
-        oid: &str,
-    ) -> Result<GitLogDetailResponse, String> {
+    pub fn log_detail(&self, root: &Path, oid: &str) -> Result<GitLogDetailResponse, String> {
         assert_workspace_root(root)?;
         validate_oid(oid)?;
         let kind = commit_kind(root, oid)?;
@@ -133,9 +125,7 @@ impl GitService {
 
     pub fn commit_diff(
         &self,
-        _owner: &str,
         root: &Path,
-        _generation: u64,
         oid: &str,
         path_bytes: &[u8],
     ) -> Result<GitCommitDiffResponse, String> {
@@ -212,10 +202,7 @@ impl GitService {
         path_bytes: &[u8],
     ) -> Result<(String, bool, bool), String> {
         assert_workspace_root(root)?;
-        if path_bytes.is_empty()
-            || path_bytes.contains(&0)
-            || path_bytes.windows(2).any(|pair| pair == b"..")
-        {
+        if path_leaves_workspace(path_bytes) {
             return Err("unauthorized path".into());
         }
         let path =
@@ -236,4 +223,18 @@ impl GitService {
         }
         Ok((String::from_utf8(stdout).unwrap_or_default(), true, false))
     }
+}
+
+/// Refuse an empty path, a NUL, a leading slash, or a `..` path component.
+/// `notes..md` stays allowed: the dots are inside a name, not a parent segment.
+fn path_leaves_workspace(path_bytes: &[u8]) -> bool {
+    if path_bytes.is_empty() || path_bytes.contains(&0) {
+        return true;
+    }
+    if matches!(path_bytes.first(), Some(b'/' | b'\\')) {
+        return true;
+    }
+    path_bytes
+        .split(|byte| *byte == b'/' || *byte == b'\\')
+        .any(|part| part == b"..")
 }

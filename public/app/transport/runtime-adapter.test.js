@@ -1,6 +1,7 @@
 // ABOUTME: Tests HostRuntimeAdapter.
 // ABOUTME: Includes "performs v2 handshake, subscribes by opaque target, and forwards frames".
 import { describe, expect, it, vi } from "vitest";
+import { resetUiStore, uiStore } from "../storage/ui-store.js";
 import { HostRuntimeAdapter } from "./runtime-adapter.js";
 import { RuntimeGateway } from "./runtime-gateway.js";
 
@@ -195,5 +196,42 @@ describe("HostRuntimeAdapter", () => {
 
     expect(socket.sent[1]).toMatchObject({ type: "runtime_subscribe", target });
     expect(socket.sent[2]).toEqual({ type: "listener_ready_probe" });
+  });
+
+  it("applies another window's preference and skips its own echo", () => {
+    FakeWebSocket.instances.length = 0;
+    resetUiStore();
+    const adapter = new HostRuntimeAdapter({
+      url: "ws://127.0.0.1:9000/v2/ws",
+      WebSocketImpl: FakeWebSocket,
+      clientId: "desktop-a",
+    });
+    adapter.connect();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "hello_ack", protocolVersion: 2 });
+    socket.receive({
+      type: "preference_changed",
+      key: "ui.sessions.archived",
+      value: ["x"],
+      by: "desktop-b",
+    });
+    expect(uiStore.getItem("ui.sessions.archived")).toBe(JSON.stringify(["x"]));
+    uiStore.setItem("ui.sessions.archived", JSON.stringify(["x", "y"]));
+    socket.receive({
+      type: "preference_changed",
+      key: "ui.sessions.archived",
+      value: ["x"],
+      by: "desktop-a",
+    });
+    expect(uiStore.getItem("ui.sessions.archived")).toBe(JSON.stringify(["x", "y"]));
+    socket.receive({
+      type: "preference_changed",
+      key: "ui.sessions.recent",
+      value: ["other"],
+      by: "desktop-b",
+    });
+    expect(uiStore.getItem("ui.sessions.recent")).toBeNull();
+    resetUiStore();
   });
 });

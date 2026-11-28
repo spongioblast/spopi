@@ -439,6 +439,11 @@
 .session-item.streaming .session-title::before {
   background: var(--success);
 }
+
+.session-item.needs-input .session-title::before {
+  background: var(--warning);
+  animation: none;
+}
 .session-rename-input {
   flex: 1;
   min-width: 0;
@@ -578,6 +583,11 @@
     box-shadow var(--duration) var(--ease),
     background var(--duration) var(--ease);
   -webkit-app-region: no-drag;
+}
+
+.sidebar-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .sidebar-search-input:focus {

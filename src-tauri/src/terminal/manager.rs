@@ -9,6 +9,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::{json, Value};
 
 use crate::platform::window_owner::OwnerId;
+use crate::terminal::busy::BusyWatch;
 use crate::terminal::output::{TerminalLimits, TerminalOutputStore};
 use crate::terminal::profiles::{ShellProbe, SystemShellProbe};
 use crate::terminal::registry::{
@@ -41,6 +42,7 @@ pub(in crate::terminal) struct ManagerInner {
     pub(in crate::terminal) event_sink: Mutex<Option<EventSink>>,
     pub(in crate::terminal) state_store: TerminalStateStore,
     pub(in crate::terminal) agent_runs: Mutex<HashMap<String, super::agent_run::AgentRun>>,
+    pub(in crate::terminal) busy_watch: BusyWatch,
 }
 
 pub(in crate::terminal) struct LiveTerminal {
@@ -51,6 +53,9 @@ pub(in crate::terminal) struct LiveTerminal {
     pub(in crate::terminal) master: Box<dyn portable_pty::MasterPty + Send>,
     pub(in crate::terminal) writer: Box<dyn std::io::Write + Send>,
     pub(in crate::terminal) child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    /// The first output chunk has been checked for ConPTY's startup cursor query.
+    /// Later queries stay in the stream so xterm can answer them with the real position.
+    pub(in crate::terminal) startup_checked: bool,
     #[cfg(windows)]
     pub(in crate::terminal) job: Option<windows_job::JobHandle>,
 }
@@ -74,6 +79,7 @@ impl TerminalManager {
                 event_sink: Mutex::new(None),
                 state_store,
                 agent_runs: Mutex::new(HashMap::new()),
+                busy_watch: BusyWatch::new(),
             }),
         }
     }

@@ -68,6 +68,8 @@ pub(crate) struct HostState {
     pub(crate) dependency_jobs: crate::dependencies::jobs::DependencyJobs,
     /// New on every start. A client that sees it change knows its Pi instances are gone.
     pub(crate) host_id: String,
+    /// Desktop page origin, `http://127.0.0.1:<port>`.
+    pub(super) loopback_origin: String,
 }
 
 pub struct HostServer {
@@ -184,6 +186,7 @@ impl HostServer {
             device_sockets: ws::DeviceSockets::default(),
             dependency_jobs: crate::dependencies::jobs::DependencyJobs::new(),
             host_id: crate::host::phone::new_token()[..16].to_string(),
+            loopback_origin: loopback_origin.clone(),
         });
         // Prewarm the cost-metrics cache in the background: one full scan at
         // startup parses every file the Usage dashboard can need, so the first
@@ -311,6 +314,7 @@ pub(super) fn host_data_http_error(error: HostDataError) -> (StatusCode, Json<Va
     let (code, _) = host_data_error(error);
     let status = match code {
         "workspace_not_found" => StatusCode::NOT_FOUND,
+        "already_exists" => StatusCode::CONFLICT,
         "file_access_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     };

@@ -256,15 +256,43 @@ test("closing a running tab requires confirmation", async () => {
   await vi.waitFor(() => expect(close).toHaveBeenCalledWith("t1", 1));
 });
 
-test("getCloseRisk reports only live terminals with stable labels", async () => {
+test("getCloseRisk counts a terminal only while a command is running in it", async () => {
   const { panel } = mountedPanel();
   await panel.expand();
   panel.setTabs([
-    { terminalId: "t1", generation: 1, label: "zsh", profileId: "default", status: "running" },
-    { terminalId: "t2", generation: 1, label: "gone", profileId: "default", status: "exited" },
+    {
+      terminalId: "idle",
+      generation: 1,
+      label: "zsh",
+      profileId: "default",
+      status: "running",
+      busy: false,
+    },
+    {
+      terminalId: "busy",
+      generation: 1,
+      label: "Pi: ping",
+      profileId: "default",
+      status: "running",
+      busy: true,
+    },
+    {
+      terminalId: "gone",
+      generation: 1,
+      label: "gone",
+      profileId: "default",
+      status: "exited",
+      busy: false,
+    },
+    { terminalId: "new", generation: 1, label: "bash", profileId: "default", status: "creating" },
   ]);
-  const risk = panel.getCloseRisk();
-  expect(risk.terminalTabs).toEqual([{ terminalId: "t1", label: "zsh" }]);
+  expect(panel.getCloseRisk().terminalTabs).toEqual([{ terminalId: "busy", label: "Pi: ping" }]);
+
+  panel.applyBusy([
+    { terminalId: "idle", busy: true },
+    { terminalId: "busy", busy: false },
+  ]);
+  expect(panel.getCloseRisk().terminalTabs).toEqual([{ terminalId: "idle", label: "zsh" }]);
 });
 
 test("collapse retains the saved expanded height", async () => {

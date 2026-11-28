@@ -203,6 +203,14 @@ body:not([data-layout="wide"]) .review-inline-list {
   flex: 1;
 }
 
+.review-working {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
 .review-body {
   overflow: auto;
   min-height: 0;

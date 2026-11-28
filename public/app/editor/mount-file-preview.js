@@ -4,6 +4,7 @@
 import { createFileApi } from "../transport/workspace-http.js";
 import { watchPreviewDisk } from "./file-preview-disk-watch.js";
 import { FilePreviewPanel } from "./file-preview-panel.js";
+import { watchFilePreviewPaths } from "./file-preview-path-events.js";
 
 /**
  * @param {object} options
@@ -69,5 +70,6 @@ export function mountFilePreview({
     statFile: (path) => /** @type {(path: string) => Promise<Response>} */ (fileApi.statFile)(path),
   });
   preview.cleanupListeners.push(diskWatch.stop);
+  preview.cleanupListeners.push(watchFilePreviewPaths(preview));
   return { panel: preview, openWorkspaceRelativePath };
 }

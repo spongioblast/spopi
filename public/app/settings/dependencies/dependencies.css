@@ -1,8 +1,7 @@
 /* ABOUTME: Layout for Settings → Dependencies. */
 /* ABOUTME: Uses the same row, badge, and button classes as the other settings pages. */
 
-.dependencies-actions,
-.dependencies-steps li {
+.dependencies-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -19,11 +18,6 @@
 .dependencies-warn {
   color: var(--warning, var(--text-secondary));
   font-size: var(--font-size-sm);
-}
-
-.dependencies-steps {
-  margin: var(--space-2) 0 var(--space-4);
-  padding-left: var(--space-4);
 }
 
 .dependencies-job {

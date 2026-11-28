@@ -197,6 +197,38 @@ describe("ExtensionUiHost", () => {
     expect(host.hasPending("a")).toBe(true);
   });
 
+  it("keeps a promoted chat's prompt and marks the formal id when you leave it", async () => {
+    const runtime = { request: vi.fn().mockResolvedValue({}) };
+    /** @type {string[][]} */
+    const marks = [];
+    const host = new ExtensionUiHost({
+      runtime,
+      showInlinePrompt: (_request, { dismissSignal }) =>
+        new Promise((resolve) => {
+          dismissSignal.then(() => resolve({ cancelled: true }));
+        }),
+    });
+    host.setPendingListener((sessionId, pending) => {
+      marks.push([sessionId, String(pending)]);
+    });
+    host.setForegroundSession("temporary-a");
+    const handled = host.handle(
+      { workspaceId: "w", sessionId: "temporary-a", instanceId: "ia" },
+      {
+        type: "extension_ui_request",
+        id: "dialog-a",
+        method: "select",
+        title: "Allow?",
+      },
+    );
+    host.rekeySession("temporary-a", "formal-a");
+    await host.setForegroundSession("b", { flush: false });
+    await handled;
+    expect(host.hasPending("formal-a")).toBe(true);
+    expect(host.hasPending("temporary-a")).toBe(false);
+    expect(marks).toContainEqual(["formal-a", "true"]);
+  });
+
   it("shows an in-flight dialog again when switching away and immediately back", async () => {
     const runtime = { request: vi.fn().mockResolvedValue({}) };
     let shown = 0;
@@ -336,5 +368,74 @@ describe("ExtensionUiHost", () => {
       { type: "extension_ui_response", id: "inline-1", value: "1. A — Alpha" },
       targetA,
     );
+  });
+
+  it("shows a background confirm once when that session is flushed", async () => {
+    const runtime = { request: vi.fn().mockResolvedValue({}) };
+    const shown = [];
+    const host = new ExtensionUiHost({
+      runtime,
+      showDialog: async (request) => {
+        shown.push(request.id);
+        return { confirmed: true };
+      },
+    });
+    host.setForegroundSession("b");
+    await host.handle(targetA, {
+      type: "extension_ui_request",
+      id: "c-a",
+      method: "confirm",
+      title: "Allow?",
+      message: "Run it",
+    });
+    expect(shown).toEqual([]);
+    expect(host.pendingCount("a")).toBe(1);
+
+    await host.setForegroundSession("a", { flush: false });
+    expect(shown).toEqual([]);
+    await host.flushForegroundQueue();
+    expect(shown).toEqual(["c-a"]);
+    await host.flushForegroundQueue();
+    expect(shown).toEqual(["c-a"]);
+  });
+
+  it("resolveFromHost drops a queued prompt and only reports the foreground one", async () => {
+    const runtime = { request: vi.fn().mockResolvedValue({}) };
+    /** @type {() => void} */
+    let opened = () => {};
+    const shown = new Promise((resolve) => {
+      opened = resolve;
+    });
+    const host = new ExtensionUiHost({
+      runtime,
+      showInlinePrompt: (_request, { dismissSignal }) => {
+        opened();
+        return dismissSignal.then(() => ({ cancelled: true }));
+      },
+    });
+    host.setForegroundSession("b");
+    await host.handle(targetA, {
+      type: "extension_ui_request",
+      id: "queued-a",
+      method: "confirm",
+      title: "Allow?",
+      message: "Run it",
+    });
+    expect(host.resolveFromHost("queued-a")).toBe(false);
+    expect(host.pendingCount("a")).toBe(0);
+    expect(host.hasPending("a")).toBe(false);
+
+    const pending = host.handle(targetB, {
+      type: "extension_ui_request",
+      id: "front-b",
+      method: "select",
+      title: "Pick",
+      options: ["Yes"],
+    });
+    await shown;
+    expect(host.resolveFromHost("front-b")).toBe(true);
+    await pending;
+    expect(runtime.request).not.toHaveBeenCalled();
+    expect(host.hasPending("b")).toBe(false);
   });
 });

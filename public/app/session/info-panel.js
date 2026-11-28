@@ -56,6 +56,7 @@
  * @typedef {{ activePathIds: Set<string>, rows: SessionTreeRow[] }} SessionTreeModel
  */
 
+import { revealHistoryEntry } from "../chat/history-window-host.js";
 import { displayLocalPath } from "../files/path-utils.js";
 import { copyText } from "../ui/clipboard.js";
 import { createIcon } from "../ui/icons.js";
@@ -547,12 +548,16 @@ export class InfoPanel {
   }
 
   /** @param {string} entryId */
-  _scrollToMessage(entryId) {
+  async _scrollToMessage(entryId) {
     this.selectEntry(entryId);
     // Attribute-safe escape (Pi entry ids are generated hex, but stay robust
     // for any id without depending on CSS.escape availability).
     const safeId = escapeAttribute(entryId);
-    const target = this.messages?.querySelector(`[data-entry-id="${safeId}"]`);
+    let target = this.messages?.querySelector(`[data-entry-id="${safeId}"]`);
+    if (!(target instanceof HTMLElement)) {
+      await revealHistoryEntry(entryId);
+      target = this.messages?.querySelector(`[data-entry-id="${safeId}"]`);
+    }
     if (!(target instanceof HTMLElement)) return;
     target.scrollIntoView({ behavior: "smooth", block: "center" });
     target.classList.add("info-panel-flash");

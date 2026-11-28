@@ -1,10 +1,8 @@
 // ABOUTME: Paints extension setStatus keys as chips in the dock status row.
-// ABOUTME: Composer and Problems keys are omitted; pi-lens-lsp goes to Problems.
+// ABOUTME: The composer already shows the guard key, so that one is omitted.
 
 /** The composer already shows this key as the guard chip. */
 const COMPOSER_OWNED = new Set(["pi-permission-system"]);
-/** The Problems header owns the language-server line. */
-const PROBLEMS_OWNED = new Set(["pi-lens-lsp"]);
 
 /** @type {HTMLElement | null} */
 let host = null;
@@ -33,19 +31,6 @@ function packageFor(key) {
 }
 /** @type {Record<string, string>} */
 let latest = {};
-/** @type {((text: string) => void) | null} */
-let problemsLanguageStatus = null;
-
-/**
- * @param {((text: string) => void) | null | undefined} listener
- */
-export function registerProblemsLanguageStatus(listener) {
-  problemsLanguageStatus = typeof listener === "function" ? listener : null;
-  problemsLanguageStatus?.(typeof latest["pi-lens-lsp"] === "string" ? latest["pi-lens-lsp"] : "");
-  return () => {
-    if (problemsLanguageStatus === listener) problemsLanguageStatus = null;
-  };
-}
 
 /**
  * @param {HTMLElement | null | undefined} root
@@ -64,7 +49,6 @@ export function registerStatusFooter(root) {
  */
 export function paintStatusFooter(keys) {
   latest = keys && typeof keys === "object" ? { ...keys } : {};
-  problemsLanguageStatus?.(typeof latest["pi-lens-lsp"] === "string" ? latest["pi-lens-lsp"] : "");
   const root = host;
   if (!root || !("querySelector" in root)) return;
   let slot = root.querySelector(".extension-status");
@@ -75,7 +59,7 @@ export function paintStatusFooter(keys) {
   }
   slot.replaceChildren();
   for (const [key, text] of Object.entries(keys || {})) {
-    if (!text || COMPOSER_OWNED.has(key) || PROBLEMS_OWNED.has(key)) continue;
+    if (!text || COMPOSER_OWNED.has(key)) continue;
     const chip = document.createElement("span");
     chip.className = "extension-status-chip";
     chip.dataset.statusKey = key;

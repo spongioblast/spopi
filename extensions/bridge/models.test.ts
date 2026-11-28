@@ -268,6 +268,36 @@ describe("model handlers", () => {
     await expect(visibility()).resolves.toEqual({ qwen: false, gpt: false });
   });
 
+  it("starts an extension-registered provider on and leaves a built-in provider off", async () => {
+    const { handleSpopiConfig } = await loadConfigWithTempHome();
+    const models = [
+      { provider: "openai", id: "gpt" },
+      { provider: "fake", id: "fake-1" },
+    ];
+    const registry = {
+      getAll: () => models,
+      getAvailable: async () => models,
+      getProviderAuthStatus: () => ({ configured: true }),
+      getProviderDisplayName: (provider: string) => provider,
+      getRegisteredProviderIds: () => ["fake"],
+      refresh: vi.fn(),
+    };
+    const result = await handleSpopiConfig(
+      "list_model_catalog",
+      {},
+      { modelRegistry: registry as never },
+    );
+    const providers = (
+      result as {
+        data: { providers: Array<{ models: Array<{ id: string; visible: boolean }> }> };
+      }
+    ).data.providers;
+    const visible = Object.fromEntries(
+      providers.flatMap((provider) => provider.models.map((model) => [model.id, model.visible])),
+    );
+    expect(visible).toEqual({ gpt: false, "fake-1": true });
+  });
+
   it("refresh_models reloads Pi's model list, and says so when there is no registry", async () => {
     const { handleSpopiConfig } = await loadConfigWithTempHome();
     const registry = { refresh: vi.fn(async () => {}) };

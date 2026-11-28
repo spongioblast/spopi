@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
+import { readJsonFile, stripBom } from "./json-file.ts";
 import { collectPackageSkillCandidates } from "./package-skill-candidates.ts";
 import { type ParsedPackageSource, packageIdentity, parsePackageSource } from "./package-source.ts";
 import type { BuildSkillInventoryOptions, SkillDiagnostic, SkillScope } from "./skill-inventory.ts";
@@ -162,7 +163,7 @@ export function readSettingsPackagesWithDiags(
   if (!existsSync(settingsPath)) return [];
   let text: string;
   try {
-    text = readFileSync(settingsPath, "utf-8");
+    text = stripBom(readFileSync(settingsPath, "utf-8"));
   } catch {
     return [];
   }
@@ -364,7 +365,7 @@ function readPackageVersion(installedRoot?: string): string | undefined {
   const pkgJson = join(installedRoot, "package.json");
   if (!existsSync(pkgJson)) return undefined;
   try {
-    const pkg = JSON.parse(readFileSync(pkgJson, "utf-8")) as { version?: string };
+    const pkg = readJsonFile(pkgJson) as { version?: string };
     return typeof pkg.version === "string" ? pkg.version : undefined;
   } catch {
     return undefined;

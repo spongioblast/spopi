@@ -3,8 +3,8 @@
 
 import { normalizeLocalPath } from "../files/path-utils.js";
 import { classifyFilePath } from "./file-classify.js";
-import { abortPreviewGitDiff } from "./file-preview-git-diff.js";
 import { isConversionTab } from "./file-preview-mode.js";
+import { requestUncommittedDiff } from "./file-preview-toolbar.js";
 import { leadTabs, leaveLeadTab } from "./lead-tab.js";
 
 /** @typedef {import("./file-preview-panel.js").FilePreviewPanel} FilePreviewPanel */
@@ -20,9 +20,10 @@ export async function openPreviewFile(panel, filePath, metadata) {
   const existing = panel.state.getTabs().find((tab) => tab.filePath === normalizedPath);
   const currentTab = panel.state.getActiveTab();
 
+  if (metadata.mode === "diff") {
+    requestUncommittedDiff(normalizedPath, panel.workspaceRoot || "");
+  }
   if (existing) {
-    if (metadata.mode === "diff") panel.state.updateTab(existing.id, { mode: "diff" });
-    if (metadata.mode === "diff") void panel._fetchGitDiff(existing.id, existing.filePath);
     if (currentTab?.id !== existing.id) {
       if (isConversionTab(currentTab)) panel._abortTabLoad(currentTab?.id);
       panel._captureActiveRenderer();
@@ -47,10 +48,10 @@ export async function openPreviewFile(panel, filePath, metadata) {
 
   if (isConversionTab(currentTab)) panel._abortTabLoad(currentTab?.id);
   panel._captureActiveRenderer();
+  const requestedMode = metadata.mode === "diff" ? undefined : metadata.mode;
   const defaultMode =
-    metadata.mode ?? (classifyFilePath(normalizedPath).contentType === "text" ? "edit" : "preview");
+    requestedMode ?? (classifyFilePath(normalizedPath).contentType === "text" ? "edit" : "preview");
   const tab = panel.state.openFile(normalizedPath, { ...metadata, mode: defaultMode });
-  if (metadata.mode === "diff") void panel._fetchGitDiff(tab.id, tab.filePath);
   panel.activeContent = { kind: "file", id: tab.id };
   panel._openPanel();
   panel._renderTabBar();
@@ -115,8 +116,6 @@ export async function closePreviewTab(panel, tabId) {
 
   panel._clearAutoSave(tabId);
   panel._abortTabLoad(tabId);
-  abortPreviewGitDiff(panel, tabId);
-  panel.gitDiffCache.delete(tabId);
   panel.loadTokens.delete(tabId);
   const wasActive = panel.state.activeTabId === tabId;
   if (wasActive) panel._destroyRenderer();

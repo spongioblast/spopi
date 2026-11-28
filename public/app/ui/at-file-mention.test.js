@@ -102,7 +102,7 @@ describe("at-file-mention", () => {
     controller.destroy();
   });
 
-  test("insert drops a directory inside a quoted value with no trailing space", async () => {
+  test("insert finishes a directory mention so typing continues outside it", async () => {
     const controller = mountAtFileMention({
       input,
       container,
@@ -112,8 +112,8 @@ describe("at-file-mention", () => {
     input.value = "";
     setCaret(input, 0);
     controller.insert(buildAtMentionValue("my folder", true), true);
-    expect(input.value).toBe('@"my folder/"');
-    expect(input.selectionStart).toBe(input.value.length - 1);
+    expect(input.value).toBe('@"my folder/" ');
+    expect(input.selectionStart).toBe(input.value.length);
     controller.destroy();
   });
 
@@ -257,7 +257,7 @@ describe("at-file-mention", () => {
     controller.destroy();
   });
 
-  test("inserts a directory candidate with no trailing space", async () => {
+  test("selecting a directory candidate finishes the mention with a space", async () => {
     const controller = mountAtFileMention({
       input,
       container,
@@ -269,12 +269,29 @@ describe("at-file-mention", () => {
     input.value = "@sr";
     setCaret(input, 3);
     await controller.update();
-    controller.select(0);
+    input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(input.value).toBe("@src/ ");
+    controller.destroy();
+  });
+
+  test("Tab on a directory candidate keeps the caret inside the path to browse it", async () => {
+    const controller = mountAtFileMention({
+      input,
+      container,
+      getWorkspaceRoot: () => "/repo",
+      searchFiles: canned([
+        { value: "@src/", label: "src/", description: "src", isDirectory: true },
+      ]),
+    });
+    input.value = "@sr";
+    setCaret(input, 3);
+    await controller.update();
+    input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
     expect(input.value).toBe("@src/");
     controller.destroy();
   });
 
-  test("leaves the caret inside a quoted directory so typing can continue", async () => {
+  test("browsing a quoted directory leaves the caret before the closing quote", async () => {
     const controller = mountAtFileMention({
       input,
       container,
@@ -286,7 +303,7 @@ describe("at-file-mention", () => {
     input.value = '@"my d';
     setCaret(input, 6);
     await controller.update();
-    controller.select(0);
+    controller.select(0, { browse: true });
     expect(input.value).toBe('@"my dir/"');
     // Caret sits one code unit before the closing quote.
     expect(input.selectionStart).toBe(input.value.length - 1);

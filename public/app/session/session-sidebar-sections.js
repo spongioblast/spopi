@@ -52,13 +52,23 @@ function canStartSessionIn(sidebar, project) {
  * session has no row of its own yet. This marks it so "+" visibly did something.
  * @param {string} sessionId
  */
-function unsavedSessionRow(sessionId) {
+/**
+ * @param {import("./session-sidebar.js").SessionSidebar} sidebar
+ * @param {string} sessionId
+ */
+function unsavedSessionRow(sidebar, sessionId) {
   const item = document.createElement("div");
-  item.className = "session-item active session-item-unsaved";
+  const active = sidebar.activeSessionId === sessionId;
+  item.className = active
+    ? "session-item active session-item-unsaved"
+    : "session-item session-item-unsaved";
   item.dataset.sessionId = sessionId;
   item.title = t("sidebar.unsavedSessionHint");
-  item.setAttribute("aria-current", "true");
-  item.tabIndex = 0;
+  if (active) item.setAttribute("aria-current", "true");
+  item.tabIndex = active ? 0 : -1;
+  item.addEventListener("click", () => {
+    sidebar.onSelect?.({ id: sessionId, isCurrentWorkspace: true });
+  });
   const titleRow = document.createElement("div");
   titleRow.className = "session-title-row";
   const title = document.createElement("div");
@@ -483,14 +493,19 @@ export const sidebarSections = /** @satisfies {ThisType<SessionSidebar>} */ ({
     const visibleCount = projectVisibleCount(this, project, projectSessions.length);
     const visible = this.searchQuery ? projectSessions : projectSessions.slice(0, visibleCount);
     const active = this.activeSessionId;
-    if (
-      project.isCurrent &&
-      !this.searchQuery &&
-      typeof active === "string" &&
-      this.isUnsavedSession(active) &&
-      !projectSessions.some((/** @type {SidebarSession} */ session) => session.id === active)
-    ) {
-      list.appendChild(unsavedSessionRow(active));
+    if (project.isCurrent && !this.searchQuery) {
+      const known = new Set(
+        projectSessions.map((/** @type {SidebarSession} */ session) => session.id),
+      );
+      const ids = new Set(this.openUnsaved);
+      if (typeof active === "string") ids.add(active);
+      for (const id of ids) {
+        if (known.has(id) || !this.isUnsavedSession(id)) {
+          this.openUnsaved.delete(id);
+          continue;
+        }
+        list.appendChild(unsavedSessionRow(this, id));
+      }
     }
     visible.forEach((/** @type {SidebarSession} */ session) => {
       list.appendChild(this.buildItem(session));

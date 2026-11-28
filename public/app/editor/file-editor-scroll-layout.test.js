@@ -22,13 +22,6 @@ describe("file editor scroll layout", () => {
     expect(ruleBody(".file-code-editor .cm-scroller")).toContain("overflow: auto");
   });
 
-  test("gives the diff view its own bounded two-axis scroller", () => {
-    expect(ruleBody(".file-diff-view")).toContain("height: 100%");
-    expect(ruleBody(".file-diff-view")).toContain("width: 100%");
-    expect(ruleBody(".file-diff-view")).toContain("min-width: 0");
-    expect(ruleBody(".file-diff-view")).toContain("overflow: auto");
-  });
-
   test("themes CodeMirror line numbers with SPOPI color tokens", () => {
     const gutters = ruleBody(".file-code-editor .cm-gutters");
     expect(gutters).toContain("background: var(--bg-solid)");

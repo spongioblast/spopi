@@ -110,6 +110,7 @@ import { encodeBase64, resolveTerminalTheme, TerminalTab } from "./terminal-tab.
  *   historyGap?: unknown,
  *   failReason?: unknown,
  *   running?: boolean,
+ *   busy?: boolean,
  * }} TerminalListedTab
  *
  * @typedef {{
@@ -119,6 +120,7 @@ import { encodeBase64, resolveTerminalTheme, TerminalTab } from "./terminal-tab.
  *   firstSequence?: number | string,
  *   lastSequence?: number | string,
  *   dataBase64?: string,
+ *   tabs?: Array<{ terminalId?: string, busy?: boolean }>,
  * }} TerminalEventPayload
  *
  * @typedef {{
@@ -139,6 +141,7 @@ import { encodeBase64, resolveTerminalTheme, TerminalTab } from "./terminal-tab.
  *   setPanelHeight: (heightPx: number) => unknown,
  *   checkpointAll: () => Promise<void>,
  *   closeAll: () => Promise<void>,
+ *   queryBusy: () => Promise<Array<{ terminalId?: string, busy?: boolean }> | null>,
  * }} TerminalPanelClient
  *
  * @typedef {{
@@ -310,7 +313,6 @@ export function mountTerminalPanel({ adapter, getWorkspaceId, layout, toolbar, r
   const fileToggle = headerChromeRefs().fileSidebarToggle;
   if (fileToggle && panel.toggleEl) toolbar.insertBefore(panel.toggleEl, fileToggle);
 
-  client.setWorkspaceGeneration(0);
   let terminalOpened = false;
   const originalExpand = panel.expand.bind(panel);
   panel.expand = async () => {
@@ -535,6 +537,18 @@ function createPanelClient(client, getPanel) {
       client.reset();
       getPanel().setTabs([]);
     },
+    queryBusy: async () => {
+      const message = await client.sendAndAwait(
+        { type: "terminal_busy" },
+        (frame) => {
+          const msg = /** @type {{ type?: string }} */ (frame);
+          return msg.type === "terminal_busy";
+        },
+        1500,
+      );
+      const tabs = /** @type {{ tabs?: unknown } | null} */ (message)?.tabs;
+      return Array.isArray(tabs) ? tabs : null;
+    },
   };
 }
 
@@ -580,6 +594,8 @@ export function handleTerminalFrame(frame, client, panel) {
     if (payload.type === "terminal_output") {
       client.applyOutput(/** @type {Parameters<TerminalClient["applyOutput"]>[0]} */ (payload));
       panel.markActivity(/** @type {string} */ (payload.terminalId));
+    } else if (payload.type === "terminal_busy") {
+      panel.applyBusy?.(payload.tabs);
     } else if (payload.type === "terminal_exited" || payload.type === "terminal_failed") {
       client.removeTab(/** @type {string} */ (payload.terminalId), payload.generation ?? null);
       emitTerminalClosed(payload.terminalId, payload.generation);
@@ -603,6 +619,7 @@ export function handleTerminalFrame(frame, client, panel) {
           historyGap,
           failReason,
           running,
+          busy,
         }) => ({
           terminalId,
           generation,
@@ -611,6 +628,7 @@ export function handleTerminalFrame(frame, client, panel) {
           status,
           historyGap,
           running,
+          busy: busy === true,
           failReason: failReason ? formatTerminalStartError(failReason) : undefined,
         }),
       ),

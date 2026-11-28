@@ -2,7 +2,7 @@
 // ABOUTME: Storage is MetadataStore; keys outside `ui.` are rejected here.
 
 use super::super::{HostState, OpError};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn preference_key(frame: &Value) -> Result<String, OpError> {
     let key = frame
@@ -20,8 +20,18 @@ fn preference_key(frame: &Value) -> Result<String, OpError> {
     Ok(key.to_owned())
 }
 
+fn publish_preference(state: &HostState, client_id: &str, key: &str, value: Value) {
+    let _ = state.fanout.send(json!({
+        "type": "preference_changed",
+        "key": key,
+        "value": value,
+        "by": client_id,
+    }));
+}
+
 pub(super) fn dispatch(
     state: &HostState,
+    client_id: &str,
     request_id: &str,
     operation: &str,
     frame: &Value,
@@ -106,6 +116,7 @@ pub(super) fn dispatch(
                 })?
                 .preference_set(&key, &value)
                 .map_err(|message| ("host_operation_failed", message))?;
+            publish_preference(state, client_id, &key, value.clone());
             Ok(response(
                 operation,
                 &[("key", Value::from(key)), ("value", value)],
@@ -122,6 +133,7 @@ pub(super) fn dispatch(
                 })?
                 .preference_remove(&key)
                 .map_err(|message| ("host_operation_failed", message))?;
+            publish_preference(state, client_id, &key, Value::Null);
             Ok(response(
                 operation,
                 &[("key", Value::from(key)), ("removed", Value::from(removed))],

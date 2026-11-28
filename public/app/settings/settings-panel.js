@@ -1,11 +1,15 @@
 // ABOUTME: Opens the settings overlay and switches its tabs.
 // ABOUTME: Tab order is SETTINGS_TABS.
+
+import { composerCommandInput } from "../composer/composer-placeholder.js";
 import { t } from "../i18n/i18n.js";
 import { mountNpmNotice } from "../packages/npm-notice.js";
+import { insertPackageCommand } from "../packages/package-commands.js";
 import { mountSkillsInstallTab } from "../packages/packages-add-skills.js";
 import { mountPackageBrowse } from "../packages/packages-browse.js";
 import { mountPackageManager } from "../packages/packages-installed.js";
 import { mountResourcesTab } from "../packages/packages-resources.js";
+import { mountGuidedSetupListener } from "../packages/surf-setup-dialog.js";
 import { headerChromeRefs } from "../shell/chrome/chat.js";
 import { sidebarChromeRefs } from "../shell/chrome/sidebar.js";
 import { mountUpdateIndicator } from "../shell/update-indicator.js";
@@ -204,6 +208,9 @@ let mountedPanel = null;
 /** @type {((tabKey: string) => void) | null} */
 let openMountedPanel = null;
 
+/** @type {((event: Event) => void) | null} */
+let packageOpenListener = null;
+
 /** Whether the settings overlay is showing. Other modules ask here instead of reading its node. */
 export function isSettingsOpen() {
   return Boolean(mountedPanel && !mountedPanel.classList.contains("hidden"));
@@ -347,7 +354,10 @@ export function mountSettingsPanel({
   const piVersionValue = pages.general.piVersion;
   const appVersionValue = pages.general.appVersion;
   const costDashboard = pages.usage.costDashboard;
-  const packageBrowse = mountPackageBrowse(control, { notify });
+  const packageBrowse = mountPackageBrowse(control, {
+    notify,
+    onOpenPackage: (name) => openInstalledPackage(name),
+  });
   const updateIndicator = mountUpdateIndicator({
     buttonEl: headerButtons.packageUpdateIndicator,
     onOpen: () => openSettings("extensions"),
@@ -368,7 +378,37 @@ export function mountSettingsPanel({
      * @param {number} count
      */
     onUpdatesChecked: (count) => updateIndicator.setCount(count),
+    onOpenSettingsPage: (tab) => openSettings(tab),
+    hasChat: () => Boolean(getTarget?.()?.sessionId),
+    onInsertCommand: (name) => {
+      const input = composerCommandInput();
+      if (input) insertPackageCommand(input, name);
+      closeSettings();
+    },
   });
+  mountGuidedSetupListener({
+    control,
+    openDependencies: () => openSettings("dependencies"),
+  });
+  if (packageOpenListener) document.removeEventListener("spopi-open-package", packageOpenListener);
+  packageOpenListener = onOpenPackageEvent;
+  document.addEventListener("spopi-open-package", onOpenPackageEvent);
+
+  /**
+   * @param {Event} event
+   */
+  function onOpenPackageEvent(event) {
+    const name = /** @type {CustomEvent} */ (event).detail?.name;
+    if (typeof name === "string" && name) openInstalledPackage(name);
+  }
+
+  /**
+   * @param {string} name
+   */
+  function openInstalledPackage(name) {
+    packageManager.focusPackage(name);
+    setExtensionsView("installed");
+  }
   const config = ownedPages.configuration;
   const modelsPage = ownedPages.models;
   const thinkingControl = ownedPages.general?.thinkingControl;

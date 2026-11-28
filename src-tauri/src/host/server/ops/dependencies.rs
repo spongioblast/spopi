@@ -1,4 +1,4 @@
-// ABOUTME: Host operations that test and install npm, the browser, and Surf.
+// ABOUTME: Host operations that test and install npm and the browser, and that set up Surf.
 // ABOUTME: Phone clients are refused; these run only on the desktop.
 
 use super::super::{HostState, OpError};
@@ -7,7 +7,10 @@ use crate::dependencies::browsers::{detect_browsers, spawn_extensions_page};
 use crate::dependencies::check::check_dependencies;
 use crate::dependencies::exec::run_capture;
 use crate::dependencies::jobs::{command_for, JobKind};
-use crate::dependencies::surf::{allowed_connect_browser, surf_cli, valid_extension_id};
+use crate::packages::surf::{
+    allowed_connect_browser, probe_connection, registered_extension_id, surf_cli,
+    surf_package_state, surf_status_body, valid_extension_id, SurfPackage,
+};
 use crate::pi::binary::pi_agent_dir;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -159,6 +162,35 @@ pub(crate) async fn dispatch(
                 "lines": lines,
             }))
         }
+        "surf_status" => {
+            let test = frame.get("test").and_then(Value::as_bool).unwrap_or(false);
+            let browsers = detect_browsers();
+            let agent_dir = pi_agent_dir();
+            let package = agent_dir
+                .as_deref()
+                .map(surf_package_state)
+                .unwrap_or(SurfPackage {
+                    installed: false,
+                    enabled: false,
+                });
+            let extension_id =
+                registered_extension_id(browsers.iter().map(|browser| browser.id.as_str()));
+            let probed = if test {
+                Some(match agent_dir.as_deref().and_then(surf_cli) {
+                    Some(cli) => probe_connection(&cli).await,
+                    None => Err("Surf is not installed".into()),
+                })
+            } else {
+                None
+            };
+            let mut body = surf_status_body(package, &browsers, extension_id, probed);
+            if let Some(object) = body.as_object_mut() {
+                object.insert("type".into(), Value::from("host_response"));
+                object.insert("requestId".into(), Value::from(request_id));
+                object.insert("operation".into(), Value::from("surf_status"));
+            }
+            Ok(body)
+        }
         "open_browser_extensions" => {
             let id = frame
                 .get("browser")
@@ -193,7 +225,7 @@ fn job_kind(frame: &Value) -> Result<JobKind, OpError> {
         .get("kind")
         .and_then(Value::as_str)
         .and_then(JobKind::parse)
-        .ok_or_else(|| OpError::new("invalid_request", "kind must be browser, node, or surf"))
+        .ok_or_else(|| OpError::new("invalid_request", "kind must be browser or node"))
 }
 
 fn agent_browser_enabled(state: &HostState) -> bool {

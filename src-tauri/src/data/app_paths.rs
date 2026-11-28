@@ -45,13 +45,26 @@ pub(crate) fn resolve_app_data_dir(override_dir: Option<String>, default_dir: Pa
 
 /// `%APPDATA%\spopi` (or equivalent). `SPOPI_APP_DATA_DIR` replaces that folder.
 pub fn config_dir() -> PathBuf {
-    let parent = dirs::config_dir().unwrap_or_else(std::env::temp_dir);
     let dest = resolve_app_data_dir(
         std::env::var("SPOPI_APP_DATA_DIR").ok(),
-        parent.join("spopi"),
+        default_config_dir(),
     );
     let _ = fs::create_dir_all(&dest);
     dest
+}
+
+#[cfg(not(test))]
+fn default_config_dir() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("spopi")
+}
+
+/// Test hosts (including the e2e host) write overrides.json, terminal state, and
+/// preferences; they must never count failed starts against the real profile.
+#[cfg(test)]
+fn default_config_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("spopi-test-profile-{}", std::process::id()))
 }
 
 /// Cache for extra TLS CAs (`spopi/tls`).

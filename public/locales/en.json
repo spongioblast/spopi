@@ -20,7 +20,7 @@
       "checkLater": "The check did not finish. See Settings → Dependencies.",
       "toolsReady": "npm and the browser are ready. Test all in Settings → Dependencies checks the rest.",
       "packagesTitle": "Recommended packages",
-      "packagesBody": "Install them from Settings → Packages → Recommended. They add per-turn review and undo, diagnostics, subagents, and worktrees. Installing needs npm.",
+      "packagesBody": "Install them from Settings → Packages → Recommended. They add per-turn review and undo, subagents, and fetching pages. Surf, for your own browser, is on that list too and is installed on its own.",
       "packagesAction": "Open Packages",
       "npmRequired": "Required: npm (Node.js)",
       "npmRequiredBody": "Pi installs packages with npm, and it is not working on this computer.",
@@ -83,11 +83,13 @@
     "pushDetachedHead": "Cannot push from a detached HEAD. Check out a branch first.",
     "pushNoRemote": "No remote configured for this repository.",
     "pushBusy": "Another Git operation is running in this project. Try again in a moment.",
+    "stalePath": "That file changed since this list was shown. Look again and retry.",
     "commit": "Commit",
     "stats": "+{additions} −{deletions} · Staged {staged} · Changes {changes} · Untracked {untracked}",
     "summary": "{branch} · {upstream} · ↑{ahead} ↓{behind}",
     "noUpstream": "No upstream configured",
     "confirmationRequired": "This file has staged and unstaged changes. Confirm whole-file commit?",
+    "stagedChanged": "The staged files changed since this message was written. Cancel to look at them, or press Commit again to commit what is staged now.",
     "discardConfirm": "Discard changes to {count} file(s)? This cannot be undone.",
     "truncated": "{count} more changes not shown",
     "commitMessageLabel": "Commit message",
@@ -397,7 +399,7 @@
     "refreshDirectoryAria": "Refresh current directory listing",
     "showHiddenFiles": "Show hidden files",
     "hideHiddenFiles": "Hide hidden files",
-    "showHiddenFilesAria": "Show or hide dotfiles and ignored directories",
+    "showHiddenFilesAria": "Show or hide dotfiles",
     "openInFileManager": "Open in file manager",
     "close": "Close file browser",
     "preview": {
@@ -432,6 +434,7 @@
       "loadError": "Failed to load file",
       "saveError": "Failed to save file",
       "readOnly": "Read-only",
+      "notUtf8": "This file is not UTF-8. It is shown read-only so saving cannot damage it.",
       "markitdown": {
         "pythonMissing": "Install Python 3.10 or later to preview this file.",
         "pythonTooOld": "Python {version} is too old. Install Python 3.10 or later.",
@@ -441,9 +444,7 @@
         "installWindows": "py -3 -m pip install \"markitdown[docx,pptx,xlsx,xls,outlook]\"",
         "remoteImageHidden": "Remote image hidden"
       },
-      "conflictMessage": "{name} changed on disk. Reload it or overwrite the disk version?",
-      "unchangedOne": "… {count} unchanged line …",
-      "unchangedOther": "… {count} unchanged lines …"
+      "conflictMessage": "{name} changed on disk. Reload it or overwrite the disk version?"
     },
     "unsaved": {
       "title": "Unsaved changes",
@@ -462,6 +463,19 @@
     "revealInExplorer": "Reveal in Explorer",
     "copyPath": "Copy path",
     "copyRelativePath": "Copy relative path",
+    "newFile": "New file",
+    "newFolder": "New folder",
+    "rename": "Rename",
+    "delete": "Delete",
+    "deleteTitle": "Move to the recycle bin",
+    "deleteConfirm": "Move {name} to the recycle bin? You can restore it from there.",
+    "namePlaceholder": "Name",
+    "invalidName": "A name cannot include \\ or /.",
+    "alreadyExists": "A file or folder with that name already exists.",
+    "protectedPath": "Files inside .git cannot be changed.",
+    "workspaceRoot": "The project folder itself cannot be changed.",
+    "outsideWorkspace": "That path is outside the project.",
+    "opFailed": "Could not change the file.",
     "git": {
       "modified": "Modified",
       "added": "Added (staged)",
@@ -714,7 +728,8 @@
     "pinned": "PINNED",
     "newChat": "New session in {path}",
     "statusStreaming": "Streaming",
-    "statusUnread": "Unread"
+    "statusUnread": "Unread",
+    "needsInput": "Waiting for you"
   },
   "updater": {
     "update": "Update",
@@ -782,7 +797,7 @@
       "npm": {
         "title": "Needed for packages",
         "label": "npm (Node.js)",
-        "help": "Pi installs packages with npm. Without it, Recommended packages and Surf cannot install.",
+        "help": "Pi installs packages with npm. Without it, Recommended packages cannot install.",
         "install": "Install Node.js",
         "download": "Download from nodejs.org"
       },
@@ -790,7 +805,7 @@
         "title": "Browser for Pi",
         "agentBrowser": {
           "label": "Development browser (agent-browser)",
-          "help": "Its own headless Chrome with no logins. Recommended for checking pages and apps you build."
+          "help": "Its own Chrome, without logins, for checking pages and apps you build."
         },
         "chrome": {
           "label": "Chrome for agent-browser",
@@ -799,26 +814,6 @@
           "downloadHelp": "A one-time download of Chrome for Testing, about 206 MB.",
           "linuxDeps": "If it still does not start, install the libraries it needs:",
           "noSandbox": "Runs with --no-sandbox: this system lets only a Chrome installed by the package manager use Chrome's sandbox."
-        },
-        "both": "With both on, Pi uses agent-browser for local pages and Surf for the web.",
-        "surf": {
-          "label": "Your browser (Surf)",
-          "help": "Drives your own Chrome, Edge, or Brave, with your logins. Recommended for online research and sites you are signed in to. Its tools are in every prompt while it is on.",
-          "setup": "Set up Surf",
-          "step1": "Install the Surf package.",
-          "install": "Install Surf",
-          "step2": "Open the extensions page, turn on Developer mode, choose Load unpacked, and pick this folder:",
-          "openExtensions": "Open extensions page in {browser}",
-          "step3": "Paste the ID shown on the Surf extension card:",
-          "extensionId": "Extension ID",
-          "connect": "Connect",
-          "connectAgain": "Connect again",
-          "invalidId": "An extension ID is 32 letters from a to p.",
-          "step4": "Restart the browser, then test the connection.",
-          "test": "Test",
-          "snap": "Snap Chromium cannot talk to Surf. Use the deb Chrome or Chromium.",
-          "noBrowser": "No Chrome, Edge, or Brave was found.",
-          "needsNpm": "Install Node.js first. Surf's package comes from npm."
         }
       }
     },
@@ -1365,8 +1360,7 @@
     "inlineEditWorking": "Editing…",
     "inlineEditNoChange": "Pi left the selection as it was.",
     "inlineEditStale": "The selection changed while Pi was working. Select it again and retry.",
-    "selectionAsk": "Ask Pi",
-    "noChanges": "No changes"
+    "selectionAsk": "Ask Pi"
   },
   "dock": {
     "tabs": "Panels",
@@ -1376,12 +1370,6 @@
     "cockpit": "Cockpit",
     "status": "Session and server metrics",
     "noProblems": "No problems. After a run that edits files, the project check lists what it found here.",
-    "lensError": "Language check failed",
-    "languageServers": {
-      "none": "Language servers: none running",
-      "active": "Language servers: {names}",
-      "failed": "failed: {reason}"
-    },
     "problemSeverity": {
       "error": "Error",
       "warning": "Warning",
@@ -1400,7 +1388,13 @@
   },
   "search": {
     "placeholder": "Search files",
-    "noHits": "No matches"
+    "noHits": "No matches",
+    "matchCase": "Match case",
+    "wholeWord": "Match whole word",
+    "useRegex": "Use regular expression",
+    "namesOnly": "File names only",
+    "regexNeedsRipgrep": "Regular expressions need ripgrep (rg) on PATH",
+    "invalidRegex": "That regular expression is not valid"
   },
   "contextInspector": {
     "title": "Context",
@@ -1449,18 +1443,57 @@
       "workers": {
         "why": "Scout, worker, and reviewer children; watch, open, and stop them above the message box"
       },
-      "context": {
-        "why": "Walk the actual prompt the model sees"
-      },
-      "fff": {
-        "why": "Agent-side fuzzy search"
-      },
-      "worktrees": {
-        "why": "A session per git worktree, with create, enter, merge, and remove"
-      },
       "web": {
-        "why": "Let Pi fetch pages the user pointed at"
+        "why": "Search and fetch pages. No browser."
+      },
+      "surf": {
+        "why": "Lets Pi use your own Chrome, Edge, or Brave, with your logins, for sites you are signed in to. Needs a short setup in the browser. Its tools are in every prompt while it is on."
       }
+    },
+    "details": "Details",
+    "setup": {
+      "needed": "Setup needed",
+      "connected": "Connected, id {id}",
+      "setUp": "Set up",
+      "setUpAgain": "Set up again",
+      "test": "Test"
+    },
+    "commands": {
+      "title": "Commands",
+      "noChat": "Open a chat to insert this command."
+    },
+    "docs": {
+      "title": "Docs"
+    },
+    "config": {
+      "title": "Configuration",
+      "edit": "Edit",
+      "missing": "This file is not there yet. Saving creates it.",
+      "settings": "This package keeps its settings in Pi's settings file.",
+      "openSettings": "Open Advanced Configuration",
+      "docs": "Documentation",
+      "dialogTitle": "{name}"
+    },
+    "surf": {
+      "title": "Set up Surf",
+      "nodeMissing": "Surf's native host needs Node.js.",
+      "openDependencies": "Open Dependencies",
+      "stepLoad": "Open the extensions page, turn on Developer mode, choose Load unpacked, and pick this folder.",
+      "openExtensions": "Open extensions page in {browser}",
+      "stepConnect": "Paste the ID shown on the Surf extension card.",
+      "extensionId": "Extension ID",
+      "connect": "Connect",
+      "connected": "Connected",
+      "invalidId": "An extension ID is 32 letters from a to p.",
+      "stepTest": "Restart the browser, then test the connection.",
+      "test": "Test",
+      "testing": "Testing…",
+      "working": "Connected. Surf can reach the browser.",
+      "failed": "Surf did not connect.",
+      "browserClosed": "Surf could not reach the browser. Open it with the Surf extension on, then test again.",
+      "timedOut": "Surf did not answer within 8 seconds.",
+      "snap": "Snap Chromium cannot talk to Surf. Use the deb Chrome or Chromium.",
+      "noBrowser": "No Chrome, Edge, or Brave was found."
     }
   },
   "recommended": {
@@ -1481,8 +1514,8 @@
     "newSessionHint": "Start another session in this project.",
     "openFolder": "Open folder",
     "openFolderHint": "Choose a folder on this computer and open it as the project. The folder dialog belongs to the SPOPI window.",
-    "worktree": "New worktree task",
-    "worktreeHint": "Fills in /worktree create. A worktree is a second checkout of this repo, so Pi can work on another branch without changing the files you have open.",
+    "worktree": "New worktree",
+    "worktreeHint": "Asks for a branch name and opens a chat in the new worktree.",
     "models": "Local models",
     "touched": "Files this turn"
   },
@@ -1518,8 +1551,17 @@
     "turnGone": "This turn's changes are no longer kept. pi-workspace-history keeps only the most recent sessions of each project.",
     "noGit": "Not a git repository",
     "loadFailed": "Couldn't load the changes.",
+    "working": "Pi is still working. This is the last finished turn.",
+    "gitGroupGone": "This file has no changes in this group any more.",
+    "gitGroup": {
+      "staged": "Staged",
+      "changes": "Changes",
+      "untracked": "Untracked",
+      "head": "Uncommitted changes"
+    },
     "label": {
       "turn": "Turn {n}",
+      "turnWhole": "Turn {n} (whole run)",
       "latest": "Latest turn",
       "session": "This session",
       "git": "Working tree"
@@ -1583,22 +1625,27 @@
       "writing": "Writing {target}",
       "editing": "Editing {target}",
       "running": "Running {target}",
+      "searching": "Searching {target}",
+      "finding": "Finding {target}",
+      "listing": "Listing {target}",
       "tool": "Using {target}",
       "thinking": "Thinking",
       "answering": "Writing the answer",
-      "working": "Working"
+      "working": "Working",
+      "checking": "Checking…",
+      "elapsedSeconds": "{seconds}s",
+      "elapsedMinutes": "{minutes}m {seconds}s",
+      "retrying": "Retrying ({attempt}/{max})",
+      "retryIn": "Retrying ({attempt}/{max}) in {seconds}s"
     },
     "steerPlaceholder": "Steer the running turn...",
+    "queuePlaceholder": "Queue a message. Alt+Enter steers now",
+    "earlierMessages": "Earlier messages",
+    "turnAction": {
+      "restore": "Undo last turn",
+      "fork": "Fork from here"
+    },
     "turn": {
-      "worked": "Worked for {duration}",
-      "readFile": "read {count} file",
-      "readFiles": "read {count} files",
-      "ranCommand": "ran {count} command",
-      "ranCommands": "ran {count} commands",
-      "editedFile": "edited {count} file",
-      "editedFiles": "edited {count} files",
-      "thought": "Thought for {duration}",
-      "tokens": "{in} in / {out} out",
       "changed": {
         "one": "Changed {count} file +{add} −{del} · Review",
         "other": "Changed {count} files +{add} −{del} · Review"
@@ -1618,12 +1665,6 @@
     },
     "customUiTab": "Extension",
     "notice": {
-      "compacting": "Compacting context…",
-      "compacted": "Context compacted",
-      "compactionFailed": "Compaction failed",
-      "compactionFailedWith": "Compaction failed: {error}",
-      "summaryRetryIn": "Summary retry {attempt} in {seconds}s",
-      "summaryRetrying": "Retrying the summary ({source})",
       "extensionFailed": "Extension failed"
     },
     "piHung": {
@@ -1631,7 +1672,12 @@
       "restart": "Restart Pi",
       "wait": "Keep waiting",
       "restarting": "Restarting Pi…"
-    }
+    },
+    "piExit": {
+      "message": "Pi stopped.",
+      "restart": "Restart"
+    },
+    "retryReply": "Retry in a fork"
   },
   "pair": {
     "allow": "Allow",
@@ -1664,6 +1710,15 @@
     "downloadAndInstallUpdateTitle": "Download and install update",
     "filesTitle": "Files",
     "closeTitle": "Close",
+    "closeBusyTerminal": "A command is still running in a terminal. Closing this window stops it.",
+    "closeBusyTerminals": "{count} commands are still running in terminals. Closing this window stops them.",
+    "closeBusyTerminalLeave": "A command is still running in a terminal. Leaving this project stops it.",
+    "closeBusyTerminalsLeave": "{count} commands are still running in terminals. Leaving this project stops them.",
+    "stopCommandTitle": "Stop running command?",
+    "stopCommandsTitle": "Stop running commands?",
+    "closeAnyway": "Close anyway",
+    "closeTerminalAlso": "A command is still running in a terminal and will be stopped.",
+    "closeTerminalsAlso": "{count} commands are still running in terminals and will be stopped.",
     "toggleFileBrowserLabel": "Toggle file browser",
     "keyboardShortcutsLabel": "Keyboard shortcuts",
     "conversationNavigatorLabel": "Conversation navigator",
@@ -1743,6 +1798,8 @@
     "queuedFollowUp": "Follow-up",
     "removeQueued": "Remove queued message",
     "sendNowTitle": "Stop the current reply (its unfinished thinking is dropped) and send this now",
+    "steerNow": "Steer",
+    "steerNowTitle": "Send after the current step, without stopping the reply",
     "queue": {
       "header": "{count} queued",
       "steerTitle": "Sent after the current step",
@@ -1775,7 +1832,8 @@
     "center": {
       "dismissNotificationLabel": "Dismiss notification"
     },
-    "title": "Notification"
+    "title": "Notification",
+    "saveDeferred": "A setting could not be saved. It is saved when the connection is back."
   },
   "session": {
     "search": {

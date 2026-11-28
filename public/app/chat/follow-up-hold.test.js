@@ -1,15 +1,20 @@
 // ABOUTME: Tests the local follow-up hold that waits for the current run to settle.
 // ABOUTME: Covers public/app/chat/follow-up-hold.js.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   drainHeldFollowUps,
   heldFollowUps,
   holdFollowUp,
+  loadPersistedFollowUps,
   moveHeldFollowUp,
   removeHeldFollowUp,
   restoreFollowUp,
+  takeHeldFollowUpAt,
   takeNextFollowUp,
 } from "./follow-up-hold.js";
+import { sendQueuedNow } from "./mount-history.js";
+
+const STORAGE_KEY = "spopi.heldFollowUps.v1";
 
 describe("follow-up hold", () => {
   it("keeps follow-ups per session and releases one at a time", () => {
@@ -56,4 +61,80 @@ describe("follow-up hold", () => {
     restoreFollowUp("s4", { message: "now" });
     expect(takeNextFollowUp("s4")?.message).toBe("now");
   });
+
+  it("takes one held row by its local index, images included", () => {
+    holdFollowUp("s-take", "first");
+    holdFollowUp("s-take", "second", [{ data: "pic" }]);
+    expect(takeHeldFollowUpAt("s-take", 0, "second")).toBeUndefined();
+    const taken = takeHeldFollowUpAt("s-take", 1, "second");
+    expect(taken).toEqual({ message: "second", images: [{ data: "pic" }] });
+    expect(heldFollowUps("s-take")).toEqual(["first"]);
+  });
+
+  it("writes the held queue to sessionStorage and restores it without releasing a row", () => {
+    holdFollowUp("s-reload", "keep", [{ data: "a" }]);
+    holdFollowUp("s-reload", "next");
+    const saved = sessionStorage.getItem(STORAGE_KEY);
+    expect(saved).toContain("keep");
+    drainHeldFollowUps("s-reload");
+    expect(heldFollowUps("s-reload")).toEqual([]);
+    sessionStorage.setItem(STORAGE_KEY, saved ?? "");
+    loadPersistedFollowUps();
+    expect(heldFollowUps("s-reload")).toEqual(["keep", "next"]);
+    expect(takeNextFollowUp("s-reload")?.images).toEqual([{ data: "a" }]);
+  });
+
+  it("stores the queue without images when sessionStorage rejects the full payload", () => {
+    const saved = new Map();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key) => (saved.has(key) ? saved.get(key) : null),
+      setItem: (key, value) => {
+        const text = String(value);
+        if (text.includes("huge")) throw new DOMException("quota", "QuotaExceededError");
+        saved.set(key, text);
+      },
+      removeItem: (key) => saved.delete(key),
+      clear: () => saved.clear(),
+    });
+    try {
+      holdFollowUp("s-quota", "pic", [{ data: "huge" }]);
+      const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "{}");
+      expect(stored["s-quota"]).toEqual([{ message: "pic" }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(takeNextFollowUp("s-quota")?.images).toEqual([{ data: "huge" }]);
+  });
+
+  it("sends a restored row with Send now while Pi is idle", async () => {
+    holdFollowUp("s-idle", "after reload", [{ data: "img" }]);
+    /** @type {Array<{ type?: string, message?: string, images?: unknown[] }>} */
+    const sent = [];
+    const runtime = {
+      request: async (/** @type {{ type?: string }} */ command) => {
+        sent.push(command);
+        if (command.type === "clear_queue") return { data: { steering: [], followUp: [] } };
+        if (command.type === "get_state") return { data: { isStreaming: false } };
+        return { success: true };
+      },
+    };
+    await sendQueuedNow(runtime, () => ({ sessionId: "s-idle" }), {
+      kind: "follow_up",
+      index: 0,
+      message: "after reload",
+    });
+    expect(sent.find((command) => command.type === "prompt")).toMatchObject({
+      type: "prompt",
+      message: "after reload",
+      images: [{ data: "img" }],
+    });
+    expect(heldFollowUps("s-idle")).toEqual([]);
+  });
+});
+
+afterEach(() => {
+  drainHeldFollowUps("s-take");
+  drainHeldFollowUps("s-reload");
+  drainHeldFollowUps("s-quota");
+  drainHeldFollowUps("s-idle");
 });

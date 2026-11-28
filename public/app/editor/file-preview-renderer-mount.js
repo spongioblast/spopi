@@ -44,20 +44,15 @@ export async function mountTabRenderer(panel, tab) {
   }
 
   const tabId = tab.id;
-  const gitDiff = panel.gitDiffCache.get(tab.id);
   /** @type {FileRendererOptions} */
   const rendererOptions = {
     filePath: tab.filePath,
     fileName: tab.fileName,
     content: tab.content || "",
     renderAs: tab.renderAs ?? undefined,
-    mode: tab.mode || "preview",
+    mode: tab.mode === "diff" ? "preview" : tab.mode || "preview",
     readOnly: tab.mode !== "edit" || !isTabEditable(tab),
     wrapLines: panel.wrapLines,
-    gitDiff:
-      gitDiff && typeof gitDiff === "object"
-        ? /** @type {{ patch?: string }} */ (gitDiff)
-        : undefined,
     onChange: (newContent) => {
       if (panel._interactionLocked) return;
       const freshTab = panel.state.getTab(tabId);
@@ -88,5 +83,12 @@ export async function mountTabRenderer(panel, tab) {
   };
   panel.currentRenderer = /** @type {FilePreviewRenderer} */ (createFileRenderer(rendererOptions));
   await panel.currentRenderer.mount(content);
+  if (tab.lossy) {
+    const notice = document.createElement("div");
+    notice.className = "file-preview-notice";
+    notice.setAttribute("role", "status");
+    notice.textContent = t("files.preview.notUtf8");
+    content.prepend(notice);
+  }
   panel._renderToolbar();
 }

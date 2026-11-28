@@ -186,17 +186,17 @@ export function createReviewSources(deps) {
       return { scopeKey: "git", label, files: [], unavailable: noGit ? "noGit" : "loadFailed" };
     }
     const entries = Array.isArray(status) ? status : status?.entries || [];
-    /** @type {any[]} */
-    const files = [];
-    for (const entry of entries) {
+    const listed = entries.filter((/** @type {any} */ entry) => {
       const statusLetter = gitLetter(entry);
-      if (!statusLetter) continue;
       const path = String(entry.displayPath || entry.path || "");
-      if (!path) continue;
-      const built = await gitFile(path, entry, statusLetter);
-      if (built) files.push(built);
-    }
-    return { scopeKey: "git", label, files };
+      return Boolean(statusLetter && path);
+    });
+    const built = await mapLimit(listed, PAIR_LIMIT, async (/** @type {any} */ entry) => {
+      const statusLetter = gitLetter(entry);
+      const path = String(entry.displayPath || entry.path || "");
+      return gitFile(path, entry, /** @type {string} */ (statusLetter));
+    });
+    return { scopeKey: "git", label, files: built.filter(Boolean) };
   }
 
   /**

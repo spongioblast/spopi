@@ -35,6 +35,37 @@ describe("diffFromPatch", () => {
       "}",
     ]);
   });
+
+  it("keeps a rename-and-edit hunk and shows a mode-only patch", () => {
+    const renamed = diffFromPatch(
+      [
+        "diff --git a/old name.md b/new name.md",
+        "similarity index 90%",
+        "rename from old name.md",
+        "rename to new name.md",
+        "index 1111111..2222222 100644",
+        "--- a/old name.md",
+        "+++ b/new name.md",
+        "@@ -1 +1 @@",
+        "-old",
+        "+new",
+      ].join("\n"),
+    );
+    expect(renamed).toMatchObject({ add: 1, del: 1 });
+    expect(renamed.hunks).toHaveLength(1);
+    expect(
+      renamed.hunks[0].rows.map((/** @type {any} */ row) => `${row.kind}:${row.text}`),
+    ).toEqual(["del:old", "add:new"]);
+
+    const mode = diffFromPatch(
+      ["diff --git a/script.sh b/script.sh", "old mode 100644", "new mode 100755"].join("\n"),
+    );
+    expect(mode).toMatchObject({ add: 1, del: 1 });
+    expect(mode.hunks[0].rows.map((/** @type {any} */ row) => row.text)).toEqual([
+      "old mode 100644",
+      "new mode 100755",
+    ]);
+  });
 });
 
 describe("buildDiff", () => {

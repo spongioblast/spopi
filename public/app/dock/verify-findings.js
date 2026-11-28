@@ -4,8 +4,17 @@
 import { normalizeLocalPath } from "../files/path-utils.js";
 
 /**
- * @typedef {import("./lens-findings.js").LensFinding} LensFinding
- * @typedef {{ command: string, status: "passed" | "failed" | "could-not-run", findings: LensFinding[] }} CheckReport
+ * @typedef {"error" | "warning" | "info" | "hint"} FindingSeverity
+ * @typedef {{
+ *   file: string,
+ *   line: number,
+ *   column: number,
+ *   severity: FindingSeverity,
+ *   message: string,
+ *   source: string,
+ *   code: string,
+ * }} Finding
+ * @typedef {{ command: string, status: "passed" | "failed" | "could-not-run", findings: Finding[] }} CheckReport
  */
 
 const VERIFY_FINDINGS_WIDGET = "spopi-verify-findings";
@@ -37,7 +46,7 @@ export function parseVerifyFindings(lines) {
   if (!report || typeof report.command !== "string" || !STATUSES.has(String(report.status))) {
     return null;
   }
-  /** @type {LensFinding[]} */
+  /** @type {Finding[]} */
   const findings = [];
   for (const entry of Array.isArray(report.findings) ? report.findings : []) {
     const item = /** @type {Record<string, unknown>} */ (entry);
@@ -47,9 +56,7 @@ export function parseVerifyFindings(lines) {
       file: normalizeLocalPath(item.file),
       line: Number(item.line) || 0,
       column: Number(item.column) || 0,
-      severity: /** @type {LensFinding["severity"]} */ (
-        SEVERITIES.has(severity) ? severity : "error"
-      ),
+      severity: /** @type {Finding["severity"]} */ (SEVERITIES.has(severity) ? severity : "error"),
       message: item.message,
       source: "check",
       code: typeof item.code === "string" ? item.code : "",

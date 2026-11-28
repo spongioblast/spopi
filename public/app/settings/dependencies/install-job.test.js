@@ -77,7 +77,7 @@ describe("install job", () => {
       cancelDependencyInstall: vi.fn(async () => true),
     };
     const host = document.createElement("div");
-    const handle = mountInstallJob(host, { control, kind: "surf", autostart: true });
+    const handle = mountInstallJob(host, { control, kind: "browser", autostart: true });
     await vi.waitFor(() => expect(control.dependencyInstallStatus).toHaveBeenCalled());
     const before = control.dependencyInstallStatus.mock.calls.length;
     handle.destroy();

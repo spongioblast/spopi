@@ -16,11 +16,38 @@ const FALLBACK = {
   "chat.live.writing": "Writing {target}",
   "chat.live.editing": "Editing {target}",
   "chat.live.running": "Running {target}",
+  "chat.live.searching": "Searching {target}",
+  "chat.live.finding": "Finding {target}",
+  "chat.live.listing": "Listing {target}",
   "chat.live.tool": "Using {target}",
   "chat.live.thinking": "Thinking",
   "chat.live.answering": "Writing the answer",
   "chat.live.working": "Working",
 };
+
+/**
+ * Pi 1.6.1 grep and find both take `pattern` (find's is a glob). One line, 48 chars.
+ * @param {unknown} args
+ */
+export function patternTarget(args) {
+  const record =
+    args && typeof args === "object" ? /** @type {Record<string, unknown>} */ (args) : {};
+  const line = String(record.pattern ?? "")
+    .split("\n")[0]
+    .trim();
+  return line.length > 48 ? line.slice(0, 48) : line;
+}
+
+/**
+ * Pi 1.6.1 ls takes an optional `path`. An empty path is the working directory.
+ * @param {unknown} args
+ */
+export function listTarget(args) {
+  const record =
+    args && typeof args === "object" ? /** @type {Record<string, unknown>} */ (args) : {};
+  const path = String(record.path ?? "").trim();
+  return path || ".";
+}
 
 /**
  * @param {LiveState | null | undefined} state
@@ -41,6 +68,10 @@ export function liveLabel(state, phase, t) {
     ? state?.transcript?.notes?.find((entry) => entry.kind === "tool" && entry.id === step.id)
     : null;
   if (step && note?.status !== "done") {
+    const name = String(step.name || "").toLowerCase();
+    if (name === "grep") return say("chat.live.searching", patternTarget(step.args));
+    if (name === "find") return say("chat.live.finding", patternTarget(step.args));
+    if (name === "ls") return say("chat.live.listing", listTarget(step.args));
     const target = stepTarget(step);
     if (step.kind === "read") return say("chat.live.reading", target);
     if (step.kind === "write") return say("chat.live.writing", target);

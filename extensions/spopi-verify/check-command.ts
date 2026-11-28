@@ -37,9 +37,14 @@ export function secretScanEnabled(cwd: string): boolean {
   return config?.enabled !== false && config?.secrets !== false;
 }
 
+/** Editors on Windows may save JSON with a UTF-8 byte order mark, which `JSON.parse` rejects. */
+function readJson(file: string): unknown {
+  return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+}
+
 function readConfigFile(cwd: string): Record<string, unknown> | null {
   try {
-    const raw: unknown = JSON.parse(fs.readFileSync(path.join(cwd, ".pi", "verify.json"), "utf8"));
+    const raw = readJson(path.join(cwd, ".pi", "verify.json"));
     return raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : null;
@@ -130,7 +135,9 @@ function onPath(name: string): boolean {
 
 function readPackageScripts(cwd: string): Record<string, unknown> | null {
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+    const pkg = readJson(path.join(cwd, "package.json")) as {
+      scripts?: Record<string, unknown>;
+    } | null;
     return pkg && typeof pkg.scripts === "object" && pkg.scripts ? pkg.scripts : null;
   } catch {
     return null;

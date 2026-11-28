@@ -19,9 +19,15 @@ describe("classifyPackageHealth", () => {
       errors: [{ packageName: "pi-lens", error: "peer mismatch" }],
     });
     expect(rows).toEqual([
-      { name: "pi-lens", state: "failed", error: "peer mismatch", count: 1 },
-      { name: "pi-workspace-history", state: "loaded", error: "", count: 1 },
-      { name: "pi-context-view", state: "registered-nothing", error: "", count: 0 },
+      { name: "pi-lens", state: "failed", error: "peer mismatch", count: 1, commands: [] },
+      {
+        name: "pi-workspace-history",
+        state: "loaded",
+        error: "",
+        count: 1,
+        commands: [{ name: "checkpoint", description: "" }],
+      },
+      { name: "pi-context-view", state: "registered-nothing", error: "", count: 0, commands: [] },
     ]);
   });
 
@@ -37,8 +43,14 @@ describe("classifyPackageHealth", () => {
       ],
     });
     expect(rows).toEqual([
-      { name: "pi-lens", state: "registered-nothing", error: "", count: 0 },
-      { name: "pi-context-view", state: "failed", error: "failed while loading pi-lens", count: 0 },
+      { name: "pi-lens", state: "registered-nothing", error: "", count: 0, commands: [] },
+      {
+        name: "pi-context-view",
+        state: "failed",
+        error: "failed while loading pi-lens",
+        count: 0,
+        commands: [],
+      },
     ]);
   });
 
@@ -52,7 +64,28 @@ describe("classifyPackageHealth", () => {
         },
       ],
     });
-    expect(rows[0]).toMatchObject({ name: "@ff-labs/pi-fff", state: "loaded", count: 1 });
+    expect(rows[0]).toMatchObject({
+      name: "@ff-labs/pi-fff",
+      state: "loaded",
+      count: 1,
+      commands: [],
+    });
+  });
+
+  it("lists slash command names and descriptions, not tools", () => {
+    const rows = classifyPackageHealth({
+      packages: [{ source: "npm:pi-web-access" }],
+      commands: [
+        {
+          name: "search",
+          description: "Search the web",
+          sourceInfo: { source: "npm:pi-web-access" },
+        },
+        { name: "search", description: "again", sourceInfo: { source: "npm:pi-web-access" } },
+      ],
+      tools: [{ name: "web_fetch", sourceInfo: { source: "npm:pi-web-access" } }],
+    });
+    expect(rows[0]?.commands).toEqual([{ name: "search", description: "Search the web" }]);
   });
 
   it("reads live commands when the caller does not pass any", async () => {

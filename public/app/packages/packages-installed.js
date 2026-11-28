@@ -13,12 +13,16 @@ import { t } from "../i18n/i18n.js";
 import { extensionsSettingsRefs } from "../settings/extensions-settings.js";
 import { confirmDialog } from "../ui/dialog.js";
 import { getPackageInstallFailure } from "./install-status.js";
+import { openPackageConfigDialog } from "./package-config-dialog.js";
+import { notePackageHealth } from "./package-health.js";
 import { emptyNote, keyOf, message } from "./package-manager-parts.js";
 import { renderPackageToolbar, showPackageMessage } from "./package-manager-toolbar.js";
 import { renderPackageDetail, renderPackageList } from "./package-master-detail.js";
 import { noteInstalledPackages } from "./packages-bundled.js";
+import { requestGuidedSetup } from "./surf-setup-dialog.js";
+import { runSurfTest } from "./surf-test-result.js";
 
-export { notePackageHealth } from "./package-health.js";
+export { notePackageHealth };
 
 /**
  * @typedef {{
@@ -43,6 +47,12 @@ export { notePackageHealth } from "./package-health.js";
  *   disabled?: unknown,
  *   counts?: Partial<ResourceCounts> | null,
  *   resources?: unknown,
+ *   guidedSetup?: unknown,
+ *   configKind?: unknown,
+ *   configPath?: unknown,
+ *   homepage?: unknown,
+ *   repository?: unknown,
+ *   extensionId?: unknown,
  * }} PiPackageRaw
  *
  * @typedef {{
@@ -58,6 +68,12 @@ export { notePackageHealth } from "./package-health.js";
  *   resources: PackageResource[],
  *   index: number,
  *   updateAvailable: boolean | null,
+ *   guidedSetup?: boolean,
+ *   configKind?: string | null,
+ *   configPath?: string | null,
+ *   homepage?: string | null,
+ *   repository?: string | null,
+ *   extensionId?: string | null,
  * }} ManagedPackage
  *
  * @typedef {{
@@ -66,6 +82,13 @@ export { notePackageHealth } from "./package-health.js";
  *   updatePiPackage: (source: string) => Promise<unknown>,
  *   removePiPackage: (source: string, opts?: { local?: boolean }) => Promise<unknown>,
  *   restartRuntime?: (workspaceId: string, sessionId: string) => Promise<unknown>,
+ *   surfStatus?: (options?: { test?: boolean }) => Promise<{
+ *     extensionId?: string,
+ *     test?: { ok?: boolean, detail?: string },
+ *   } | null>,
+ *   openExternal?: (url: string) => Promise<unknown>,
+ *   readPackageConfig?: (name: string) => Promise<{ content?: string, path?: string, missing?: boolean }>,
+ *   writePackageConfig?: (name: string, content: string) => Promise<unknown>,
  * }} PackageManagerControl
  *
  * @typedef {{
@@ -85,6 +108,10 @@ export { notePackageHealth } from "./package-health.js";
  * @property {(() => void | Promise<void>) | undefined} [onReloaded]
  * @property {((count: number) => void) | null | undefined} [onUpdatesChecked]
  * @property {(() => void) | null | undefined} [onBrowseRevealed]
+ * @property {((tab: string) => void) | null | undefined} [onOpenSettingsPage]
+ * @property {((name: string) => void) | null | undefined} [onInsertCommand]
+ * @property {(() => boolean) | null | undefined} [hasChat]
+ * @property {((url: string) => void) | null | undefined} [openExternal]
  */
 
 /**
@@ -157,7 +184,10 @@ function errorMessage(error) {
 // `deps` = { control, data, notify, getWorkspaceId, getSessionId, onRestarted }.
 /**
  * @param {PackageManagerDeps} deps
- * @returns {{ load: (force?: boolean) => Promise<void> | void }}
+ * @returns {{
+ *   load: (force?: boolean) => Promise<void> | void,
+ *   focusPackage: (name: string) => void,
+ * }}
  */
 export function mountPackageManager(deps) {
   const control =
@@ -170,7 +200,7 @@ export function mountPackageManager(deps) {
       : null;
   const manager = extensionsSettingsRefs(document);
   const groupsElMaybe = manager.managerGroups;
-  if (!groupsElMaybe) return { load() {} };
+  if (!groupsElMaybe) return { load() {}, focusPackage() {} };
   const groupsEl = groupsElMaybe;
 
   const sectionEl = manager.managerSection;
@@ -272,10 +302,93 @@ export function mountPackageManager(deps) {
         resources: asResources(p.resources),
         index,
         updateAvailable: previousStates?.get(key) ?? null,
+        guidedSetup: p.guidedSetup === true,
+        configKind: asOptionalString(p.configKind),
+        configPath: asOptionalString(p.configPath),
+        homepage: asOptionalString(p.homepage),
+        repository: asOptionalString(p.repository),
+        extensionId: asOptionalString(p.extensionId),
       };
     });
-    if (!packages.some((p) => keyOf(p) === selectedKey)) {
+    await noteSurfStatus();
+    await noteCommandHealth();
+    if (pendingName) {
+      const match = findPackage(pendingName);
+      if (match) selectedKey = keyOf(match);
+      pendingName = null;
+    } else if (!packages.some((p) => keyOf(p) === selectedKey)) {
       selectedKey = packages[0] ? keyOf(packages[0]) : null;
+    }
+  }
+
+  /** @type {string | null} */
+  let pendingName = null;
+
+  /**
+   * @param {string} name
+   */
+  function findPackage(name) {
+    const bare = name.replace(/^npm:/, "");
+    return packages.find((pkg) => {
+      const packageName = pkg.packageName || pkg.source.replace(/^npm:/, "");
+      return packageName === bare || pkg.source === name || pkg.source === `npm:${bare}`;
+    });
+  }
+
+  /**
+   * @param {{ packageName?: string | null, source?: string }} pkg
+   */
+  function isSurfPackage(pkg) {
+    const name = pkg.packageName || String(pkg.source || "").replace(/^npm:/, "");
+    return name === "surf-cli";
+  }
+
+  async function noteCommandHealth() {
+    const gateway = deps.configGateway;
+    if (!gateway || packages.length === 0) return;
+    try {
+      const result = await gateway.call("package_health", {
+        packages: packages.map((pkg) => ({
+          source: pkg.source,
+          name: pkg.packageName || pkg.source.replace(/^npm:/, ""),
+        })),
+      });
+      const data =
+        result?.data && typeof result.data === "object"
+          ? /** @type {{ packages?: unknown }} */ (result.data)
+          : null;
+      if (Array.isArray(data?.packages)) notePackageHealth(data.packages);
+    } catch {
+      // The row keeps the last command list.
+    }
+  }
+
+  async function noteSurfStatus() {
+    if (!packages.some(isSurfPackage)) return;
+    const ctrl = control;
+    if (!ctrl || typeof ctrl.surfStatus !== "function") return;
+    try {
+      const status = await ctrl.surfStatus();
+      const extensionId =
+        status && typeof status.extensionId === "string" ? status.extensionId : "";
+      packages = packages.map((pkg) =>
+        isSurfPackage(pkg) ? { ...pkg, guidedSetup: true, extensionId } : pkg,
+      );
+    } catch {
+      // The badge stays on when the manifest could not be read.
+    }
+  }
+
+  /**
+   * @param {string} name
+   */
+  function focusPackage(name) {
+    pendingName = String(name || "").replace(/^npm:/, "");
+    const match = findPackage(pendingName);
+    if (match) {
+      selectedKey = keyOf(match);
+      pendingName = null;
+      render();
     }
   }
 
@@ -348,6 +461,21 @@ export function mountPackageManager(deps) {
         onToggle: runToggle,
         onUpdate: runUpdate,
         onRemove: runRemove,
+        onSetup: (pkg) => requestGuidedSetup(pkg.source),
+        onTestSetup: testSetup,
+        onEditConfig: (pkg) => {
+          openPackageConfigDialog({
+            name: pkg.packageName || pkg.source.replace(/^npm:/, ""),
+            docsUrl: pkg.homepage || pkg.repository,
+            control,
+          });
+        },
+        onOpenSettingsPage: (tab) => deps.onOpenSettingsPage?.(tab),
+        onInsertCommand: (name) => deps.onInsertCommand?.(name),
+        hasChat: () => Boolean(deps.hasChat?.()),
+        openExternal: (url) => {
+          void (deps.openExternal?.(url) ?? control?.openExternal?.(url));
+        },
       });
     }
     renderToolbar();
@@ -587,5 +715,13 @@ export function mountPackageManager(deps) {
     showPackageMessage(toolbarEl, lastMessage, lastError);
   }
 
-  return { load };
+  /**
+   * @param {ManagedPackage} _pkg
+   */
+  async function testSetup(_pkg) {
+    const { probe } = await runSurfTest(control);
+    return probe;
+  }
+
+  return { load, focusPackage };
 }

@@ -1,5 +1,5 @@
-// ABOUTME: Decides whether a preview tab can be edited and switches it between preview, edit, and diff.
-// ABOUTME: Mode is stored on the tab; remounting the renderer and fetching the diff go through the panel.
+// ABOUTME: Decides whether a preview tab can be edited and switches it between preview and edit.
+// ABOUTME: Mode is stored on the tab; remounting the renderer goes through the panel.
 
 import { classifyFilePath } from "./file-classify.js";
 
@@ -15,6 +15,7 @@ export function isTabEditable(tab) {
     tab.content === null ||
     tab.editable === false ||
     tab.truncated ||
+    tab.lossy === true ||
     tab.isBinary ||
     (tab.renderAs === "markdown" && classifyFilePath(tab.filePath).contentType === "convertible")
   ) {
@@ -34,11 +35,8 @@ export function isConversionTab(tab) {
  */
 export async function switchPreviewMode(panel, mode) {
   const tab = panel.state.getActiveTab();
-  if (!tab || !["preview", "edit", "diff"].includes(mode)) return false;
+  if (!tab || !["preview", "edit"].includes(mode)) return false;
   if (mode === "edit" && !isTabEditable(tab)) return false;
-  if (mode === "diff" && !panel.gitDiffCache.has(tab.id))
-    await panel._fetchGitDiff(tab.id, tab.filePath);
-  if (mode === "diff" && panel.gitDiffCache.get(tab.id) == null) return false;
   if (tab.mode === mode) return true;
   panel._captureActiveRenderer();
   panel.state.updateTab(tab.id, { mode });

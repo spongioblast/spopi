@@ -87,6 +87,18 @@ export function mentionAtCaret(mentions, caret) {
 }
 
 /**
+ * @param {object} element
+ * @returns {PropertyDescriptor | undefined}
+ */
+function findValueDescriptor(element) {
+  for (let proto = Object.getPrototypeOf(element); proto; proto = Object.getPrototypeOf(proto)) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+    if (descriptor) return descriptor;
+  }
+  return undefined;
+}
+
+/**
  * Narrow a node that may come from another document/window.
  * @param {EventTarget | Element | null | undefined} node
  * @returns {HTMLElement | null}
@@ -260,6 +272,23 @@ export function mountMentionChips({
   const onScroll = () => {
     layer.scrollTop = inputEl.scrollTop;
   };
+  // Send, queue restore, and extensions assign `value` without an input event; the mirror would
+  // keep painting the old text over the cleared textarea until the next keystroke.
+  const valueDescriptor = findValueDescriptor(inputEl);
+  if (valueDescriptor?.get && valueDescriptor.set) {
+    const { get, set } = valueDescriptor;
+    Object.defineProperty(inputEl, "value", {
+      configurable: true,
+      enumerable: valueDescriptor.enumerable,
+      get() {
+        return get.call(this);
+      },
+      set(next) {
+        set.call(this, next);
+        refresh();
+      },
+    });
+  }
   inputEl.addEventListener("input", refresh);
   inputEl.addEventListener("change", refresh);
   inputEl.addEventListener("scroll", onScroll);
@@ -281,6 +310,7 @@ export function mountMentionChips({
       inputEl.removeEventListener("click", onClick);
       form?.removeEventListener("submit", onSubmit);
       resize?.disconnect();
+      Reflect.deleteProperty(inputEl, "value");
       inputEl.classList.remove("has-mention-layer");
       layer.remove();
     },

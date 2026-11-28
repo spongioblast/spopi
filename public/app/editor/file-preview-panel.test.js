@@ -28,6 +28,7 @@ beforeEach(async () => {
               loading: "Loading…",
               htmlLive: "Live HTML preview",
               readOnly: "Read-only",
+              notUtf8: "This file is not UTF-8. It is shown read-only so saving cannot damage it.",
               saveError: "Failed to save file",
               saved: "Saved",
               saving: "Saving…",
@@ -259,6 +260,38 @@ describe("FilePreviewPanel", () => {
   test("starts collapsed", () => {
     const p = createPanel();
     expect(panel.classList.contains("collapsed")).toBe(true);
+    p.destroy();
+  });
+
+  test("opening a file does not request git", async () => {
+    /** @type {string[]} */
+    const urls = [];
+    global.fetch = vi.fn((url) => {
+      urls.push(String(url));
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ content: "let n = 1;\n", mtimeMs: 1 }),
+      });
+    });
+    const p = createPanel();
+    await p.openFile("/test/workspace/example.js");
+    expect(urls.some((url) => url.includes("/api/git/"))).toBe(false);
+    p.destroy();
+  });
+
+  test("a diff open asks Review for uncommitted changes and keeps a preview mode", async () => {
+    /** @type {unknown[]} */
+    const opened = [];
+    const onOpen = (/** @type {Event} */ event) => {
+      opened.push(/** @type {CustomEvent} */ (event).detail);
+    };
+    document.addEventListener("spopi-review-git-file", onOpen);
+    const p = createPanel();
+    await p.setWorkspaceRoot("/test/workspace");
+    await p.openFile("/test/workspace/example.js", { mode: "diff" });
+    document.removeEventListener("spopi-review-git-file", onOpen);
+    expect(p.state.getActiveTab()?.mode).not.toBe("diff");
+    expect(opened[0]).toMatchObject({ path: "example.js", group: "head" });
     p.destroy();
   });
 
@@ -558,6 +591,54 @@ describe("FilePreviewPanel", () => {
     await p.openFile("/test/workspace/notes.txt");
     p.state.updateTab(p.state.getActiveTab().id, { dirty: true, content: "a\nb\nchanged\n" });
     expect(saveIcon.disabled).toBe(false);
+    p.destroy();
+  });
+
+  test("a one-character edit of a CRLF file is saved with CRLF", async () => {
+    const writes = [];
+    global.fetch = vi.fn((_url, init) => {
+      if (init?.method === "PUT") writes.push(JSON.parse(init.body));
+      return Promise.resolve({
+        ok: true,
+        json: async () =>
+          init?.method === "PUT"
+            ? { mtimeMs: 2 }
+            : { content: "hello\r\nworld\r\n", mtimeMs: 1, editable: true },
+      });
+    });
+    const p = createPanel();
+    await p.openFile("/test/workspace/notes.txt");
+    const tab = p.state.getActiveTab();
+    expect(tab.content).toBe("hello\nworld\n");
+    expect(tab.newlineStyle).toBe("\r\n");
+    p.currentRenderer.getEditor().setValue("hello\nworld!\n");
+    await p._saveTab(tab.id);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].content).toBe("hello\r\nworld!\r\n");
+    p.destroy();
+  });
+
+  test("a non-UTF-8 file is shown read-only with a notice", async () => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          content: "caf\uFFFD",
+          mtimeMs: 1,
+          editable: false,
+          lossy: true,
+        }),
+      }),
+    );
+    const p = createPanel();
+    await p.openFile("/test/workspace/notes.txt");
+    const tab = p.state.getActiveTab();
+    expect(tab.lossy).toBe(true);
+    expect(tab.editable).toBe(false);
+    expect(content.querySelector(".file-preview-notice")?.textContent).toBe(
+      "This file is not UTF-8. It is shown read-only so saving cannot damage it.",
+    );
+    expect(document.getElementById("file-preview-mode-edit").disabled).toBe(true);
     p.destroy();
   });
 

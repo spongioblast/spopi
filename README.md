@@ -55,7 +55,7 @@ When a turn finishes and the window is in the background, you get a desktop noti
 ## Pi's way, not a new one
 
 - **Plans are files.** There is no plan mode. Ask Pi to write the plan in Markdown, edit it, then have Pi work through it.
-- **Packages just work.** Install them from Settings → Packages. A package's dialogs, panels, and slash commands appear in SPOPI as they do in the terminal. The recommended ones add per-turn undo (`pi-workspace-history`), subagents (`pi-subagents`), and worktree commands (`@pify/worktree`).
+- **Packages just work.** Install them from Settings → Packages. A package's dialogs, panels, and slash commands appear in SPOPI as they do in the terminal. The recommended ones add per-turn undo (`pi-workspace-history`), subagents (`pi-subagents`), web search and fetch (`pi-web-access`), and, if you install it yourself, your own browser (`surf-cli`). Surf's short browser setup is on its package row. SPOPI makes worktrees itself.
 - **MCP is Pi's.** Settings → MCP adds and lists servers through Pi. The π button opens Pi in a terminal tab for anything only Pi's own interface does, such as switching servers on and off. Quit it and SPOPI picks up the changes.
 - **Your setup is plain files.** Keys, models, prompts, and `AGENTS.md` can be edited in Settings, and they are the files the terminal reads.
 
@@ -125,7 +125,7 @@ From [Releases](https://github.com/spongioblast/spopi/releases):
 
 - Windows: `SPOPI_*_win_x64-setup.exe` (most PCs) or `SPOPI_*_win_arm64-setup.exe` (ARM laptops)
 - macOS: `SPOPI_*_mac_arm64.dmg` (Apple Silicon) or `SPOPI_*_mac_x64.dmg` (Intel), untested
-- Linux: `SPOPI_*_linux_x64.AppImage` or `SPOPI_*_linux_arm64.AppImage`, untested
+- Linux: `SPOPI_*_linux_x64.AppImage` or `SPOPI_*_linux_arm64.AppImage`. Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). The x64 AppImage is tested on Ubuntu 22.04, Ubuntu 26.04, and Fedora 43. The ARM AppImage is untested.
 
 Pi and the browser tool are included, so you don't install Pi yourself. The installers are not code-signed yet:
 

@@ -3,6 +3,7 @@
 
 import { t } from "../i18n/i18n.js";
 import { createIcon } from "../ui/icons.js";
+import { createFileTypeIcon } from "./file-type-icons.js";
 import { leadTabActive, leadTabs, leaveLeadTab } from "./lead-tab.js";
 
 /** @typedef {import("./file-preview-panel.js").FilePreviewPanel} FilePreviewPanel */
@@ -83,8 +84,7 @@ export function renderFilePreviewTabBar(panel) {
 
     const icon = document.createElement("span");
     icon.className = "file-preview-tab-icon";
-    const glyph = createIcon("files", { size: 12 });
-    if (glyph) icon.appendChild(glyph);
+    icon.appendChild(createFileTypeIcon({ name: tab.fileName }, { size: 14 }));
     icon.setAttribute("aria-hidden", "true");
     tabEl.appendChild(icon);
 

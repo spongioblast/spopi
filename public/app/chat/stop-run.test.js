@@ -1,7 +1,8 @@
 // ABOUTME: Tests stop, queue cancel, reorder, and interrupt-and-send.
 // ABOUTME: Each path clears Pi's queue and re-sends what remains, in order.
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { rememberSteer, replaceSteerImages } from "./steer-images.js";
 import { cancelQueuedMessage, interruptWithQueued, reorderQueue, stopRun } from "./stop-run.js";
 
 /**
@@ -91,6 +92,81 @@ describe("cancelQueuedMessage", () => {
 });
 
 describe("queue edits", () => {
+  const image = { type: "image", data: "aaa", mimeType: "image/png" };
+  const other = { type: "image", data: "bbb", mimeType: "image/png" };
+
+  beforeEach(() => {
+    replaceSteerImages([]);
+  });
+
+  it("reattaches a steering image when another row is removed", async () => {
+    rememberSteer("keep", [image]);
+    rememberSteer("drop");
+    const { runtime, sent } = runtimeOf((command) => {
+      if (command.type === "clear_queue") {
+        return { data: { steering: ["keep", "drop"], followUp: ["later"] } };
+      }
+      return { success: true };
+    });
+    await cancelQueuedMessage({
+      runtime,
+      target,
+      item: { kind: "steer", message: "drop", index: 1 },
+      randomId: () => "key",
+    });
+    expect(sent.find((command) => command.type === "steer")).toEqual({
+      type: "steer",
+      message: "keep",
+      images: [image],
+    });
+    expect(sent.map((command) => command.message)).not.toContain("drop");
+  });
+
+  it("keeps steering images in send order when the text repeats", async () => {
+    rememberSteer("same", [image]);
+    rememberSteer("same", [other]);
+    const { runtime, sent } = runtimeOf((command) => {
+      if (command.type === "clear_queue") {
+        return { data: { steering: ["same", "same"], followUp: ["gone"] } };
+      }
+      return { success: true };
+    });
+    await cancelQueuedMessage({
+      runtime,
+      target,
+      item: { kind: "follow_up", message: "gone", index: 0 },
+      randomId: () => "key",
+    });
+    const steered = sent.filter((command) => command.type === "steer");
+    expect(steered.map((command) => command.images)).toEqual([[image], [other]]);
+  });
+
+  it("sends a held follow-up as a prompt when Pi is idle, images included", async () => {
+    const { runtime, sent } = runtimeOf((command) => {
+      if (command.type === "clear_queue") return { data: { steering: [], followUp: [] } };
+      if (command.type === "get_state") return { data: { isStreaming: false } };
+      return { success: true };
+    });
+    await interruptWithQueued({
+      runtime,
+      target,
+      item: {
+        kind: "follow_up",
+        index: 0,
+        message: "after reload",
+        images: [image],
+      },
+      force: true,
+      randomId: () => "key",
+      waitSettled: async () => {},
+    });
+    const prompt = sent.find((command) => command.type === "prompt");
+    expect(prompt).toEqual({ type: "prompt", message: "after reload", images: [image] });
+    expect(sent.some((command) => command.type === "steer" || command.type === "follow_up")).toBe(
+      false,
+    );
+  });
+
   it("sends the chosen message now and keeps the rest queued", async () => {
     const { runtime, sent } = runtimeOf((command) => {
       if (command.type === "clear_queue") return { data: { steering: ["a", "b"], followUp: [] } };

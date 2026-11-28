@@ -5,18 +5,50 @@ use super::super::ops;
 use super::super::session_view::{annotate_live_sessions, messages_from_entries_response};
 use super::super::{host_data_error, HostState, OpError};
 use super::runtime_request_timeout;
+use crate::data::{MessagePage, MessageWindow};
 use crate::git::dispatch as git_dispatch;
 use crate::host::router::{RoutedAction, PROTOCOL_VERSION};
-use crate::pi::coordinator::RuntimeTarget;
+use crate::pi::coordinator::{RuntimeSnapshot, RuntimeTarget};
 use crate::platform::window_owner::OwnerId;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// The first snapshot of a fresh runtime waits for Pi to finish loading its
-/// extensions; with a full package set that alone can pass ten seconds.
-const SNAPSHOT_TIMEOUT: Duration = super::RUNTIME_REQUEST_TIMEOUT;
+/// A snapshot waits out one model decode. get_state on a local model can sit
+/// for that long, so this matches the state-request deadline.
+const SNAPSHOT_TIMEOUT: Duration = super::RUNTIME_STATE_REQUEST_TIMEOUT;
 
-pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<Value, OpError> {
+pub(crate) enum HostFrame {
+    Value(Value),
+    Text(String),
+}
+
+impl HostFrame {
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            HostFrame::Value(value) => value.to_string(),
+            HostFrame::Text(text) => text,
+        }
+    }
+}
+
+pub(crate) async fn dispatch(
+    action: RoutedAction,
+    state: &HostState,
+) -> Result<HostFrame, OpError> {
+    if let RoutedAction::Data {
+        ref request_id,
+        ref frame,
+        ..
+    } = action
+    {
+        if frame.get("operation").and_then(Value::as_str) == Some("read_session_messages") {
+            return read_session_messages_frame(state, request_id, frame).await;
+        }
+    }
+    dispatch_value(action, state).await.map(HostFrame::Value)
+}
+
+async fn dispatch_value(action: RoutedAction, state: &HostState) -> Result<Value, OpError> {
     match action {
         RoutedAction::Runtime {
             client_id,
@@ -54,6 +86,41 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
                             .map_err(|message| ("session_binding_failed", message))?;
                     }
                 }
+                let pi = state_response.get("data").cloned().unwrap_or(Value::Null);
+                let hint_count = frame.get("messageCount").and_then(Value::as_u64);
+                let hint_last = frame
+                    .get("lastEntryId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let host_snapshot = state
+                    .runtimes
+                    .snapshot(&target)
+                    .map_err(|message| ("snapshot_failed", message))?;
+                let omit = snapshot_omit(
+                    &pi,
+                    target.session_id.as_str(),
+                    hint_count,
+                    hint_last.as_deref(),
+                );
+                if let SnapshotOmit::Ready = omit {
+                    return Ok(omitted_snapshot(&request_id, &target, &host_snapshot, pi));
+                }
+                if let SnapshotOmit::Probe(last_id) = omit {
+                    if let Ok(probe) = state
+                        .runtimes
+                        .request(
+                            &target,
+                            json!({ "type": "get_entries", "since": last_id }),
+                            None,
+                            SNAPSHOT_TIMEOUT,
+                        )
+                        .await
+                    {
+                        if entries_probe_matches(&probe, &last_id) {
+                            return Ok(omitted_snapshot(&request_id, &target, &host_snapshot, pi));
+                        }
+                    }
+                }
                 let entries_response = state
                     .runtimes
                     .request(
@@ -65,10 +132,6 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
                     .await
                     .map_err(|message| ("snapshot_failed", message))?;
                 let messages = messages_from_entries_response(&entries_response);
-                let host_snapshot = state
-                    .runtimes
-                    .snapshot(&target)
-                    .map_err(|message| ("snapshot_failed", message))?;
                 return Ok(json!({
                     "type": "runtime_snapshot",
                     "requestId": request_id,
@@ -76,7 +139,7 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
                     "sequence": host_snapshot.sequence,
                     "state": {
                         "lifecycle": host_snapshot.state,
-                        "pi": state_response.get("data").cloned().unwrap_or(Value::Null),
+                        "pi": pi,
                         "messages": messages,
                     }
                 }));
@@ -211,7 +274,6 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
             git_dispatch(
                 &state.git_service,
                 &state.data,
-                &state.pi_launch,
                 &state.git_events,
                 &client_id,
                 &request_id,
@@ -357,20 +419,6 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
                     "dashboard": dashboard,
                 }))
             }
-            Some("read_session_messages") => {
-                let workspace_id = owned_workspace_id(&frame)?;
-                let session_id = owned_session_id(&frame)?;
-                let data = state.data.clone();
-                let messages =
-                    blocking_data(move || data.read_session_messages(&workspace_id, &session_id))
-                        .await?;
-                Ok(json!({
-                    "type": "data_response",
-                    "requestId": request_id,
-                    "operation": "read_session_messages",
-                    "messages": messages,
-                }))
-            }
             Some("workspace_info") => {
                 let workspace_id = owned_workspace_id(&frame)?;
                 let data = state.data.clone();
@@ -394,12 +442,179 @@ pub(crate) async fn dispatch(action: RoutedAction, state: &HostState) -> Result<
     }
 }
 
+async fn read_session_messages_frame(
+    state: &HostState,
+    request_id: &str,
+    frame: &Value,
+) -> Result<HostFrame, OpError> {
+    let workspace_id = owned_workspace_id(frame)?;
+    let session_id = owned_session_id(frame)?;
+    let window = owned_message_window(frame);
+    let data = state.data.clone();
+    let request_id = request_id.to_owned();
+    let text = blocking_data(move || match window {
+        None => {
+            let messages = data.read_session_messages_json(&workspace_id, &session_id)?;
+            Ok(messages_response_json(&request_id, &messages))
+        }
+        Some(window) => {
+            let view = match &window {
+                OwnedWindow::Tail => MessageWindow::Tail,
+                OwnedWindow::Before(id) => MessageWindow::BeforeEntry(id),
+                OwnedWindow::Around(id) => MessageWindow::AroundEntry(id),
+                OwnedWindow::Query(query) => MessageWindow::AroundQuery(query),
+            };
+            let page = data.read_session_message_page(&workspace_id, &session_id, view)?;
+            Ok(message_page_json(&request_id, &page))
+        }
+    })
+    .await?;
+    Ok(HostFrame::Text(text))
+}
+
+enum OwnedWindow {
+    Tail,
+    Before(String),
+    Around(String),
+    Query(String),
+}
+
+fn owned_message_window(frame: &Value) -> Option<OwnedWindow> {
+    if let Some(query) = frame.get("aroundQuery").and_then(Value::as_str) {
+        if !query.is_empty() {
+            return Some(OwnedWindow::Query(query.to_owned()));
+        }
+    }
+    if let Some(id) = frame.get("aroundEntryId").and_then(Value::as_str) {
+        if !id.is_empty() {
+            return Some(OwnedWindow::Around(id.to_owned()));
+        }
+    }
+    if let Some(id) = frame.get("beforeEntryId").and_then(Value::as_str) {
+        if !id.is_empty() {
+            return Some(OwnedWindow::Before(id.to_owned()));
+        }
+    }
+    if frame.get("tail").and_then(Value::as_bool) == Some(true) {
+        return Some(OwnedWindow::Tail);
+    }
+    None
+}
+
+fn message_page_json(request_id: &str, page: &MessagePage) -> String {
+    let request_id = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        concat!(
+            "{{\"lastEntryId\":{last},\"messageCount\":{count},\"messages\":{messages},",
+            "\"operation\":\"read_session_messages\",\"rangeEnd\":{end},\"rangeStart\":{start},",
+            "\"requestId\":{request},\"totalMessages\":{total},\"totalTurns\":{turns},",
+            "\"totalUsers\":{users},\"turnsBefore\":{turns_before},\"type\":\"data_response\",",
+            "\"usersBefore\":{users_before}}}"
+        ),
+        last = serde_json::to_string(&page.last_entry_id).unwrap_or_else(|_| "\"\"".to_owned()),
+        count = page.message_count,
+        messages = page.messages_json,
+        end = page.range_end,
+        start = page.range_start,
+        request = request_id,
+        total = page.total_messages,
+        turns = page.total_turns,
+        users = page.total_users,
+        turns_before = page.turns_before,
+        users_before = page.users_before,
+    )
+}
+
+/// Same object `json!` would emit: serde sorts object keys.
+fn messages_response_json(request_id: &str, messages_json: &str) -> String {
+    let request_id = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let mut out = String::with_capacity(messages_json.len() + request_id.len() + 64);
+    out.push_str("{\"messages\":");
+    out.push_str(messages_json);
+    out.push_str(",\"operation\":\"read_session_messages\",\"requestId\":");
+    out.push_str(&request_id);
+    out.push_str(",\"type\":\"data_response\"}");
+    out
+}
+
 fn owned_workspace_id(frame: &Value) -> Result<String, OpError> {
     frame
         .get("workspaceId")
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| OpError::new("invalid_workspace", "workspaceId is required"))
+}
+
+enum SnapshotOmit {
+    No,
+    Ready,
+    Probe(String),
+}
+
+/// Skip `get_entries` only when Pi's cheap state agrees with the disk chain.
+/// Anything missing or a live run falls through to the full snapshot.
+fn snapshot_omit(
+    pi: &Value,
+    session_id: &str,
+    hint_count: Option<u64>,
+    hint_last: Option<&str>,
+) -> SnapshotOmit {
+    if pi.get("isStreaming").and_then(Value::as_bool) != Some(false) {
+        return SnapshotOmit::No;
+    }
+    if pi.get("isCompacting").and_then(Value::as_bool) != Some(false) {
+        return SnapshotOmit::No;
+    }
+    if pi.get("pendingMessageCount").and_then(Value::as_u64) != Some(0) {
+        return SnapshotOmit::No;
+    }
+    if pi.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+        return SnapshotOmit::No;
+    }
+    // Pi's messageCount is the compacted context, not the branch length, so it
+    // cannot be compared with the disk chain. The leaf probe is the comparison.
+    if let Some(last) = hint_last {
+        if !last.is_empty() {
+            return SnapshotOmit::Probe(last.to_owned());
+        }
+    }
+    if hint_count == Some(0) && pi.get("messageCount").and_then(Value::as_u64) == Some(0) {
+        return SnapshotOmit::Ready;
+    }
+    SnapshotOmit::No
+}
+
+fn entries_probe_matches(response: &Value, last_id: &str) -> bool {
+    if response.get("success").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let Some(entries) = response.pointer("/data/entries").and_then(Value::as_array) else {
+        return false;
+    };
+    if !entries.is_empty() {
+        return false;
+    }
+    response.pointer("/data/leafId").and_then(Value::as_str) == Some(last_id)
+}
+
+fn omitted_snapshot(
+    request_id: &str,
+    target: &RuntimeTarget,
+    host_snapshot: &RuntimeSnapshot,
+    pi: Value,
+) -> Value {
+    json!({
+        "type": "runtime_snapshot",
+        "requestId": request_id,
+        "target": target,
+        "sequence": host_snapshot.sequence,
+        "state": {
+            "lifecycle": host_snapshot.state,
+            "pi": pi,
+            "messagesOmitted": true,
+            "compaction": { "status": "idle" },
+        }
+    })
 }
 
 fn owned_session_id(frame: &Value) -> Result<String, OpError> {
@@ -421,5 +636,111 @@ where
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(error.into()),
         Err(error) => Err(OpError::new("data_task_failed", error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        entries_probe_matches, message_page_json, messages_response_json, snapshot_omit,
+        SnapshotOmit,
+    };
+    use crate::data::MessagePage;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn session_message_frame_matches_the_data_response_object() {
+        let messages = json!([
+            {"role": "user", "content": "hi", "entryId": "u"},
+            {"role": "toolResult", "content": "body } \"keep\""}
+        ]);
+        let messages_json = serde_json::to_string(&messages).unwrap();
+        let frame = messages_response_json("req\"1", &messages_json);
+        let parsed: Value = serde_json::from_str(&frame).unwrap();
+        let expected = json!({
+            "type": "data_response",
+            "requestId": "req\"1",
+            "operation": "read_session_messages",
+            "messages": messages,
+        });
+        assert_eq!(parsed, expected);
+        assert_eq!(frame, expected.to_string());
+    }
+
+    #[test]
+    fn a_quiet_matching_chain_skips_entries_and_a_live_run_does_not() {
+        let quiet = json!({
+            "isStreaming": false,
+            "isCompacting": false,
+            "pendingMessageCount": 0,
+            "sessionId": "s",
+            "messageCount": 4
+        });
+        assert!(matches!(
+            snapshot_omit(&quiet, "s", Some(4), Some("leaf")),
+            SnapshotOmit::Probe(id) if id == "leaf"
+        ));
+        let streaming = json!({
+            "isStreaming": true,
+            "isCompacting": false,
+            "pendingMessageCount": 0,
+            "sessionId": "s",
+            "messageCount": 4
+        });
+        assert!(matches!(
+            snapshot_omit(&streaming, "s", Some(4), Some("leaf")),
+            SnapshotOmit::No
+        ));
+        let compacted = json!({
+            "isStreaming": false,
+            "isCompacting": false,
+            "pendingMessageCount": 0,
+            "sessionId": "s",
+            "messageCount": 108
+        });
+        assert!(matches!(
+            snapshot_omit(&compacted, "s", Some(6676), Some("leaf")),
+            SnapshotOmit::Probe(id) if id == "leaf"
+        ));
+        let empty = json!({
+            "isStreaming": false,
+            "isCompacting": false,
+            "pendingMessageCount": 0,
+            "sessionId": "s",
+            "messageCount": 0
+        });
+        assert!(matches!(
+            snapshot_omit(&empty, "s", Some(0), None),
+            SnapshotOmit::Ready
+        ));
+        let probe = json!({"success": true, "data": {"entries": [], "leafId": "leaf"}});
+        assert!(entries_probe_matches(&probe, "leaf"));
+        let moved = json!({"success": true, "data": {"entries": [{"id": "x"}], "leafId": "x"}});
+        assert!(!entries_probe_matches(&moved, "leaf"));
+    }
+
+    #[test]
+    fn a_message_page_frame_keeps_the_slice_and_the_counts() {
+        let page = MessagePage {
+            messages_json: r#"[{"role":"user","entryId":"u"}]"#.to_owned(),
+            range_start: 4,
+            range_end: 20,
+            total_messages: 100,
+            total_users: 40,
+            total_turns: 40,
+            users_before: 4,
+            turns_before: 4,
+            message_count: 90,
+            last_entry_id: "leaf".to_owned(),
+        };
+        let parsed: Value = serde_json::from_str(&message_page_json("r", &page)).unwrap();
+        assert_eq!(parsed["type"], "data_response");
+        assert_eq!(parsed["operation"], "read_session_messages");
+        assert_eq!(parsed["rangeStart"], 4);
+        assert_eq!(parsed["totalMessages"], 100);
+        assert_eq!(parsed["messageCount"], 90);
+        assert_eq!(parsed["lastEntryId"], "leaf");
+        assert_eq!(parsed["messages"][0]["entryId"], "u");
+        assert_eq!(parsed["usersBefore"], 4);
     }
 }

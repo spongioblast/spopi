@@ -2,7 +2,7 @@
 // ABOUTME: Pi opens a turn per model step, so the files are spread over several turns.
 import { describe, expect, it } from "vitest";
 import { pushChangedFile } from "./transcript-turns.js";
-import { mergeTurnFiles, toolLineCounts } from "./turn-files.js";
+import { changedFilesInRange, mergeTurnFiles, toolLineCounts } from "./turn-files.js";
 
 describe("toolLineCounts", () => {
   it("counts an edit from Pi's edits[] oldText and newText", () => {
@@ -53,5 +53,40 @@ describe("mergeTurnFiles", () => {
 
   it("returns nothing for a prompt that wrote no files", () => {
     expect(mergeTurnFiles([{ files: [] }, {}])).toEqual([]);
+  });
+
+  it("counts one file when the same path is spelled two ways", () => {
+    const root = "D:\\proj";
+    const messages = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "w",
+            name: "write",
+            arguments: { path: "D:\\proj\\src\\a.js", content: "a\n" },
+          },
+          {
+            type: "toolCall",
+            id: "e",
+            name: "edit",
+            arguments: { path: "src/a.js", edits: [{ oldText: "a", newText: "a\nb" }] },
+          },
+        ],
+      },
+    ];
+    expect(changedFilesInRange(messages, 0, 1, new Map(), root)).toEqual([
+      { path: "src/a.js", add: 3, del: 1 },
+    ]);
+    expect(
+      mergeTurnFiles(
+        [
+          { files: [{ path: "D:/proj/src/a.js", add: 1, del: 0 }] },
+          { files: [{ path: "src/a.js", add: 2, del: 1 }] },
+        ],
+        root,
+      ),
+    ).toEqual([{ path: "src/a.js", add: 3, del: 1 }]);
   });
 });

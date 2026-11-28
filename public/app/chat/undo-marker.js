@@ -2,6 +2,7 @@
 // ABOUTME: Redo on that line runs /redo; the line goes on the next prompt, a redo, or a session switch.
 
 import { el } from "../ui/dom.js";
+import { hiddenUserCount } from "./history-window-host.js";
 
 const UNDO_FILES = "Undo complete. Workspace restored to before that turn.";
 const UNDO_CHAT = "Undo complete. Conversation rewound; current files kept.";
@@ -58,7 +59,7 @@ export function createUndoMarker({ messages, t, onRedo }) {
   function show({ filesKept }) {
     clear();
     if (!messages) return;
-    const turn = messages.querySelectorAll(".message.user").length + 1;
+    const turn = hiddenUserCount() + messages.querySelectorAll(".message.user").length + 1;
     marker = /** @type {HTMLElement} */ (
       el("div", { class: "undo-marker", role: "status" }, [
         el("span", {

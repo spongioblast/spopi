@@ -1,0 +1,55 @@
+/* ABOUTME: Find-in-files toggles for names, case, whole word, and regex. */
+/* ABOUTME: Hit rows stay in panels.css; this file only styles the search controls. */
+
+.file-sidebar .file-search-wrap {
+  margin-bottom: var(--space-1);
+}
+
+.file-search-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 var(--space-3) var(--space-2);
+  -webkit-app-region: no-drag;
+}
+
+.file-search-toggles {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.file-search-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.file-search-toggle svg {
+  display: block;
+  flex: none;
+}
+
+.file-search-toggle[aria-pressed="true"] {
+  background: var(--bg-glass-hover);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.file-search-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}

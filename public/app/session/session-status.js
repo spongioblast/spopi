@@ -1,6 +1,8 @@
 // ABOUTME: Tracks whether the active session is idle, working, or showing an error.
 // ABOUTME: Extension setStatus keys are painted by the dock status footer.
 
+import { setComposerWorking } from "../composer/composer-placeholder.js";
+
 /**
  * Header connection/run status.
  *
@@ -53,9 +55,10 @@ export function createSessionStatus({ t }) {
   }
 
   function renderStatus() {
-    if (!ui?.statusText) return;
     const working = state.kind === "working";
     const waiting = state.kind === "waiting";
+    setComposerWorking(working || (waiting && beforeWaiting?.kind === "working"));
+    if (!ui?.statusText) return;
     const disconnected = state.kind === "disconnected";
     ui.statusText.textContent = statusLabel();
     const showAbort = working || Boolean(ui.hasPending?.(ui.getSessionId?.()));

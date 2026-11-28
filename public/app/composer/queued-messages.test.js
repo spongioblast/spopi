@@ -2,7 +2,7 @@
 // ABOUTME: Includes "hides the container when the queue is empty".
 import { describe, expect, it, vi } from "vitest";
 import { cancelQueuedMessage } from "../chat/stop-run.js";
-import { renderQueuedMessages } from "./queued-messages.js";
+import { registerQueueSteer, renderQueuedMessages } from "./queued-messages.js";
 
 describe("queued messages", () => {
   it("hides the container when the queue is empty", () => {
@@ -173,6 +173,22 @@ describe("queued messages", () => {
     expect(cancelled).toEqual(["Use the test fixture"]);
     input.remove();
     container.remove();
+  });
+
+  it("puts Steer only on follow-up rows and calls the registered action", () => {
+    const steered = [];
+    registerQueueSteer((item) => steered.push(item));
+    const container = document.createElement("div");
+    renderQueuedMessages(container, { steering: ["now"], followUp: ["later"] });
+    const rows = container.querySelectorAll(".queued-msg");
+    expect(rows[0]?.querySelector(".queued-msg-steer")).toBeNull();
+    const steer = rows[1]?.querySelector(".queued-msg-steer");
+    expect(steer?.getAttribute("aria-label")).toBe("composer.steerNow");
+    expect(steer?.title).toBe("composer.steerNowTitle");
+    steer?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(steered).toEqual([
+      { label: "composer.queuedFollowUp", message: "later", kind: "follow_up", index: 0 },
+    ]);
   });
 
   it("send now steers that pill", () => {

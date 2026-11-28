@@ -1,5 +1,5 @@
 // ABOUTME: Renders the queue of steering and follow-up messages as one list on top of the composer.
-// ABOUTME: Rows can be edited, sent now, removed, and moved within their kind (drag or Alt+Arrow).
+// ABOUTME: Follow-ups can be steered; rows can be edited, sent now, removed, and reordered.
 
 import { t } from "../i18n/i18n.js";
 import { composerChromeRefs } from "../shell/chrome/composer.js";
@@ -11,6 +11,7 @@ import { createIcon, setButtonIcon } from "../ui/icons.js";
  *   onCancel?: ((item: QueuedMessageItem) => void) | null,
  *   onEdit?: ((item: QueuedMessageItem) => void) | null,
  *   onSendNow?: ((item: QueuedMessageItem) => void) | null,
+ *   onSteer?: ((item: QueuedMessageItem) => void) | null,
  *   onReorder?: ((item: QueuedMessageItem, to: number) => void) | null,
  * }} QueueActions
  */
@@ -24,6 +25,8 @@ let collapsed = false;
 let focusAfterRender = null;
 /** @type {((item: QueuedMessageItem) => void) | null} */
 let queueSendNow = null;
+/** @type {((item: QueuedMessageItem) => void) | null} */
+let queueSteer = null;
 
 /**
  * @param {Element | null | undefined} container
@@ -86,7 +89,7 @@ export function renderQueuedMessages(container, queue = {}, actions = {}) {
  * @param {number} kindCount
  * @param {QueueActions} actions
  */
-function renderRow(item, kindCount, { onCancel, onEdit, onSendNow, onReorder }) {
+function renderRow(item, kindCount, { onCancel, onEdit, onSendNow, onSteer, onReorder }) {
   const row = document.createElement("div");
   row.className = "queued-msg";
   row.tabIndex = 0;
@@ -112,6 +115,11 @@ function renderRow(item, kindCount, { onCancel, onEdit, onSendNow, onReorder }) 
   const edit = iconButton("queued-msg-edit", "pencil", t("composer.editQueued"));
   const sendNow = iconButton("queued-msg-send", "arrow-up", t("composer.sendNow"));
   sendNow.title = t("composer.sendNowTitle");
+  const steerNow =
+    item.kind === "follow_up"
+      ? iconButton("queued-msg-steer", "corner-down-right", t("composer.steerNow"))
+      : null;
+  if (steerNow) steerNow.title = t("composer.steerNowTitle");
   const cancel = iconButton("queued-msg-cancel", "x", t("composer.removeQueued"));
 
   edit.addEventListener("click", () => {
@@ -119,6 +127,7 @@ function renderRow(item, kindCount, { onCancel, onEdit, onSendNow, onReorder }) 
     onCancel?.(item);
   });
   sendNow.addEventListener("click", () => (onSendNow ?? queueSendNow)?.(item));
+  steerNow?.addEventListener("click", () => (onSteer ?? queueSteer)?.(item));
   cancel.addEventListener("click", () => onCancel?.(item));
 
   row.addEventListener("keydown", (event) => {
@@ -134,7 +143,7 @@ function renderRow(item, kindCount, { onCancel, onEdit, onSendNow, onReorder }) 
     if (onReorder) startDrag(event, row, item, onReorder);
   });
 
-  row.append(grip, kind, text, edit, sendNow, cancel);
+  row.append(grip, kind, text, edit, ...(steerNow ? [steerNow] : []), sendNow, cancel);
   return row;
 }
 
@@ -207,6 +216,11 @@ function dropIndex(rects, y, from) {
 /** @param {(item: QueuedMessageItem) => void} handler */
 export function registerQueueSendNow(handler) {
   queueSendNow = handler;
+}
+
+/** @param {(item: QueuedMessageItem) => void} handler */
+export function registerQueueSteer(handler) {
+  queueSteer = handler;
 }
 
 /**

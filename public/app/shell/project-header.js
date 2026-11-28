@@ -41,6 +41,16 @@ let latestProbeSequence = 0;
 /** @type {ProjectHeaderInfo | null} */
 let currentHeaderInfo = null;
 let localeListenerRegistered = false;
+/** @type {{ data?: import('../transport/data-gateway.js').HostDataGateway, workspaceId?: string } | null} */
+let lastHeaderProbe = null;
+
+/**
+ * Ask the host for the branch again. The Git list and this pill share one set of triggers.
+ */
+export function refreshProjectHeader() {
+  if (!lastHeaderProbe?.data) return Promise.resolve();
+  return mountProjectHeader(lastHeaderProbe);
+}
 
 /**
  * Apply the files-toggle title/aria-label for the given workspace path.
@@ -72,6 +82,7 @@ export async function mountProjectHeader({ data, workspaceId } = {}) {
   const diffToggleEl = header.diffSidebarToggle;
   if (!workspaceEl && !branchLabelEl) return;
   if (!data) return;
+  lastHeaderProbe = { data, workspaceId };
 
   /** @type {ProjectHeaderInfo | null | undefined} */
   let info;

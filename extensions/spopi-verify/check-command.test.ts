@@ -54,6 +54,14 @@ describe("resolveCheckCommand", () => {
     });
   });
 
+  it("reads verify.json and package.json that start with a byte order mark", () => {
+    const bom = "\ufeff";
+    const configured = project({ ".pi/verify.json": `${bom}{ "command": "make lint" }` });
+    expect(resolveCheckCommand(configured)).toMatchObject({ check: { command: "make lint" } });
+    const detected = project({ "package.json": bom + scripts({ check: "x" }), "bun.lock": "" });
+    expect(resolveCheckCommand(detected)).toMatchObject({ check: { command: "bun run check" } });
+  });
+
   it("turns the gate off with enabled: false", () => {
     const dir = project({
       ".pi/verify.json": JSON.stringify({ enabled: false }),

@@ -77,6 +77,7 @@ describe("MessageRenderer streaming markdown preview", () => {
   it("renders markdown live during streaming updates", () => {
     const el = renderer.renderAssistantMessage({ content: "" }, true);
     renderer.updateStreamingMessage(el, "hello **bold te");
+    renderer.flushStreamingMessage(el);
 
     const content = el.querySelector(".message-content");
     expect(content.innerHTML).toContain("<strong>bold te</strong>");
@@ -93,11 +94,13 @@ describe("MessageRenderer streaming markdown preview", () => {
     renderer.setThinkingHost(el, host);
     renderer.updateStreamingThinking(el, "pondering...");
     renderer.updateStreamingMessage(el, [{ type: "thinking", thinking: "pondering..." }]);
+    renderer.flushStreamingMessage(el);
     expect(host.querySelector(".streaming-thinking")).not.toBeNull();
     expect(content.textContent.trim()).toBe("");
     expect(content.classList.contains("streaming-empty")).toBe(true);
     // Text arrives: the caret comes back.
     renderer.updateStreamingMessage(el, "Answer.");
+    renderer.flushStreamingMessage(el);
     expect(content.classList.contains("streaming-empty")).toBe(false);
   });
 
@@ -139,6 +142,7 @@ describe("MessageRenderer streaming markdown preview", () => {
   it("keeps a partial code block previewing as a code block", () => {
     const el = renderer.renderAssistantMessage({ content: "" }, true);
     renderer.updateStreamingMessage(el, "```js\nconst a = 1;");
+    renderer.flushStreamingMessage(el);
 
     const content = el.querySelector(".message-content");
     expect(content.querySelector(".code-block-wrapper")).not.toBeNull();
@@ -163,6 +167,7 @@ describe("MessageRenderer streaming markdown preview", () => {
     const el = renderer.renderAssistantMessage({ content: "" }, true);
     renderer.updateStreamingThinking(el, "pondering...");
     renderer.updateStreamingMessage(el, "some *italic");
+    renderer.flushStreamingMessage(el);
 
     expect(el.querySelector(".streaming-thinking")).not.toBeNull();
     expect(el.querySelector(".streaming-text").innerHTML).toContain("<em>italic</em>");
@@ -171,6 +176,7 @@ describe("MessageRenderer streaming markdown preview", () => {
   it("does not render raw HTML from streamed text", () => {
     const el = renderer.renderAssistantMessage({ content: "" }, true);
     renderer.updateStreamingMessage(el, "`<script>alert(1)</script>`");
+    renderer.flushStreamingMessage(el);
 
     const content = el.querySelector(".message-content");
     expect(content.querySelector("script")).toBeNull();
@@ -443,6 +449,105 @@ describe("MessageRenderer streaming markdown preview", () => {
       globalThis.requestAnimationFrame = originalRequestAnimationFrame;
     }
   });
+
+  /**
+   * @returns {Array<FrameRequestCallback | null>}
+   */
+  function deferFrames() {
+    /** @type {Array<FrameRequestCallback | null>} */
+    const frames = [];
+    vi.stubGlobal("requestAnimationFrame", (/** @type {FrameRequestCallback} */ callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (/** @type {number} */ id) => {
+      frames[id - 1] = null;
+    });
+    return frames;
+  }
+
+  it("paints ten streaming updates once, after the parse interval", () => {
+    vi.useFakeTimers();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    for (let i = 1; i <= 10; i += 1) renderer.updateStreamingMessage(el, `step-${i}`);
+    expect(el.textContent || "").not.toContain("step-10");
+    vi.advanceTimersByTime(0);
+    expect(el.textContent).toContain("step-10");
+    expect(el.textContent).not.toContain("step-9");
+    vi.useRealTimers();
+  });
+
+  it("parses a streaming reply at most every 100ms and always when the turn ends", () => {
+    vi.useFakeTimers();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    renderer.updateStreamingMessage(el, "one");
+    vi.advanceTimersByTime(0);
+    expect(el.textContent).toContain("one");
+    renderer.updateStreamingMessage(el, "one\n\ntwo");
+    vi.advanceTimersByTime(50);
+    expect(el.textContent).not.toContain("two");
+    vi.advanceTimersByTime(50);
+    expect(el.textContent).toContain("two");
+    renderer.updateStreamingMessage(el, "one\n\ntwo\n\n```js\nconst a = 1;\n```");
+    renderer.finalizeStreamingMessage(el);
+    expect(el.querySelector(".code-block-wrapper, pre")).not.toBeNull();
+    expect(el.textContent).toContain("const a = 1;");
+    vi.useRealTimers();
+  });
+
+  it("finalizes the latest text when no frame has run", () => {
+    deferFrames();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    renderer.updateStreamingMessage(el, "hello **bold**");
+    expect(el.querySelector("strong")).toBeNull();
+    renderer.finalizeStreamingMessage(el);
+    expect(el.querySelector("strong")?.textContent).toBe("bold");
+  });
+
+  it("does no work when a timer runs after the element was removed", () => {
+    vi.useFakeTimers();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    renderer.updateStreamingMessage(el, "hello **bold**");
+    el.remove();
+    vi.advanceTimersByTime(0);
+    expect(el.querySelector("strong")).toBeNull();
+    expect(el.textContent || "").not.toContain("hello");
+    vi.useRealTimers();
+  });
+
+  it("drops a pending parse when the element is removed and flushed", () => {
+    vi.useFakeTimers();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    renderer.updateStreamingMessage(el, "hello **bold**");
+    el.remove();
+    renderer.flushStreamingMessage(el);
+    vi.advanceTimersByTime(200);
+    expect(el.querySelector("strong")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("enhances code blocks only when the pre count changes, and always at finalize", () => {
+    vi.useFakeTimers();
+    const el = renderer.renderAssistantMessage({ content: "" }, true);
+    const run = () => {
+      vi.advanceTimersByTime(100);
+    };
+    renderer.updateStreamingMessage(el, "```js\nconst a = 1;\n```");
+    run();
+    expect(el.querySelector(".copy-btn")?.dataset.bound).toBe("true");
+    renderer.updateStreamingMessage(el, "```js\nconst a = 1;\nconst b = 2;\n```");
+    run();
+    expect(el.querySelectorAll("pre")).toHaveLength(1);
+    expect(el.querySelector(".copy-btn")?.dataset.bound).toBeUndefined();
+    renderer.updateStreamingMessage(el, "```js\nconst a = 1;\n```\n\n```js\nconst b = 2;\n```");
+    run();
+    expect(el.querySelectorAll("pre").length).toBeGreaterThan(1);
+    expect(el.querySelector(".copy-btn")?.dataset.bound).toBe("true");
+    renderer.updateStreamingMessage(el, "```js\nconst a = 1;\n```\n\n```js\nconst b = 2;\n```\n");
+    renderer.finalizeStreamingMessage(el);
+    expect(el.querySelector(".copy-btn")?.dataset.bound).toBe("true");
+    vi.useRealTimers();
+  });
 });
 
 describe("MessageRenderer message toolbar timestamps", () => {
@@ -666,6 +771,7 @@ describe("MessageRenderer locale change", () => {
   it("does not re-render streaming content on locale change and preserves _streamingRawText", async () => {
     const el = renderer.renderAssistantMessage({ content: "" }, true);
     renderer.updateStreamingMessage(el, "partial **bold** text");
+    renderer.flushStreamingMessage(el);
     expect(el._streamingRawText).toBe("partial **bold** text");
 
     const contentHtmlBefore = el.querySelector(".message-content").innerHTML;

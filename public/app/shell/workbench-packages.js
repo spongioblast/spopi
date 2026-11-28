@@ -5,6 +5,8 @@ import { t } from "../i18n/i18n.js";
 import { extensionErrors } from "../packages/extension-errors.js";
 import { notePackageHealth } from "../packages/packages-installed.js";
 import { mountExtensionsPanel } from "../packages/packages-page.js";
+import { hasGuidedSetup } from "../packages/packages-recommended.js";
+import { requestGuidedSetup } from "../packages/surf-setup-dialog.js";
 import { extensionsSettingsRefs } from "../settings/extensions-settings.js";
 
 /**
@@ -19,6 +21,7 @@ import { extensionsSettingsRefs } from "../settings/extensions-settings.js";
  *   installPackage?: CreateSpopiWorkbenchOptions["installPackage"],
  *   configCall?: CreateSpopiWorkbenchOptions["configCall"],
  *   onDismissFirstRun: () => void | Promise<void>,
+ *   onOpenPackage?: (name: string) => void,
  * }} deps
  */
 export function createWorkbenchPackages({
@@ -26,6 +29,7 @@ export function createWorkbenchPackages({
   installPackage,
   configCall,
   onDismissFirstRun,
+  onOpenPackage,
 }) {
   let firstRunDismissed = false;
   /** @type {PackageHealthRows} */
@@ -52,6 +56,7 @@ export function createWorkbenchPackages({
         try {
           if (!installPackage) throw new Error(t("extensions.desktopOnly"));
           await installPackage(source);
+          if (hasGuidedSetup(source)) requestGuidedSetup(source);
         } catch (error) {
           const message =
             error && typeof error === "object" && "message" in error && error.message != null
@@ -86,6 +91,13 @@ export function createWorkbenchPackages({
       // Contract: install goes through installPiPackage. Never /install via chat.
       onInstall: (source) => installSources([source]),
       onInstallAll: (sources) => installSources(sources),
+      onSetup: (item) => requestGuidedSetup(item.source),
+      onDetails: (item) => {
+        document.dispatchEvent(
+          new CustomEvent("spopi-open-package", { detail: { name: item.name } }),
+        );
+        onOpenPackage?.(item.name);
+      },
       onDismissFirstRun: () => onDismissFirstRun(),
     });
   };

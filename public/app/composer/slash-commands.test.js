@@ -117,7 +117,7 @@ describe("slash commands", () => {
     });
     expect(resolveComposerInput("/missing/path", catalog, { working: true })).toEqual({
       kind: "runtime",
-      command: { type: "steer", message: "/missing/path" },
+      command: { type: "follow_up", message: "/missing/path" },
     });
   });
 
@@ -137,11 +137,25 @@ describe("slash commands", () => {
     });
     expect(resolveComposerInput("hello", catalog, { working: true, altKey: false })).toEqual({
       kind: "runtime",
-      command: { type: "steer", message: "hello" },
+      command: { type: "follow_up", message: "hello" },
     });
     expect(resolveComposerInput("later", catalog, { working: true, altKey: true })).toEqual({
       kind: "runtime",
-      command: { type: "follow_up", message: "later" },
+      command: { type: "steer", message: "later" },
+    });
+    expect(
+      resolveComposerInput("with a picture", catalog, {
+        working: true,
+        altKey: true,
+        images: [{ type: "image", data: "abc", mimeType: "image/png" }],
+      }),
+    ).toEqual({
+      kind: "runtime",
+      command: {
+        type: "steer",
+        message: "with a picture",
+        images: [{ type: "image", data: "abc", mimeType: "image/png" }],
+      },
     });
   });
 });

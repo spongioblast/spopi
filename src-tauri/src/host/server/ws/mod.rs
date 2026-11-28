@@ -3,7 +3,7 @@
 
 pub(super) mod route;
 
-use super::auth::trusted_loopback_request;
+use super::auth::{origin_allowed, reject_origin, trusted_loopback_request};
 use super::{send_error, structured_error, HostState, OpError, MAX_WS_MESSAGE_BYTES};
 use crate::host::capabilities::capability_names;
 use crate::host::router::{ClientKind, RoutedAction, PROTOCOL_VERSION};
@@ -18,8 +18,10 @@ use futures_util::{SinkExt, StreamExt};
 use route::dispatch;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc::error::TrySendError;
 
 pub(crate) async fn websocket_upgrade(
     State(state): State<Arc<HostState>>,
@@ -31,8 +33,14 @@ pub(crate) async fn websocket_upgrade(
 ) -> Response {
     let loopback = trusted_loopback_request(peer, &headers, &uri);
     let kind = match kind {
+        // The phone listener inserts ClientKind::Remote and checks its own origin.
         Some(axum::Extension(kind)) => kind,
-        None if loopback => ClientKind::Desktop,
+        None if loopback => {
+            if !origin_allowed(&headers, &state.loopback_origin) {
+                return reject_origin();
+            }
+            ClientKind::Desktop
+        }
         None => {
             return (StatusCode::UNAUTHORIZED, "A paired device is required").into_response();
         }
@@ -118,8 +126,11 @@ pub(super) async fn handle_websocket(
     // the user answers it. Answering needs the `extension_ui_request` event
     // that this very loop delivers, so awaiting dispatch inline deadlocked the
     // dialog until the 30s RPC timeout fired.
+    // The queue is bounded. A client that stops reading fills it; the next
+    // frame then closes the socket. The page reconnects and loads a snapshot
+    // (`spopi-host-reconnected` in the adapter).
     let (mut socket_sink, mut socket_stream) = socket.split();
-    let (outgoing_tx, mut outgoing_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+    let (outgoing_tx, mut outgoing_rx) = tokio::sync::mpsc::channel::<Message>(WS_OUTGOING_CAP);
     let writer = tokio::spawn(async move {
         while let Some(message) = outgoing_rx.recv().await {
             if socket_sink.send(message).await.is_err() {
@@ -127,7 +138,17 @@ pub(super) async fn handle_websocket(
             }
         }
     });
-    let send_frame = |value: Value| outgoing_tx.send(Message::Text(value.to_string().into()));
+    let writer_stuck = AtomicBool::new(false);
+    let send_frame = |value: Value| -> bool {
+        match outgoing_tx.try_send(Message::Text(value.to_string().into())) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                writer_stuck.store(true, Ordering::Relaxed);
+                false
+            }
+            Err(TrySendError::Closed(_)) => false,
+        }
+    };
     let (remote_socket, mut close_rx, desktop_hold) =
         if let ClientKind::Remote { device_id, .. } = &kind {
             let (id, rx) = state.device_sockets.register(device_id);
@@ -152,7 +173,9 @@ pub(super) async fn handle_websocket(
                 let frame = match serde_json::from_str::<Value>(&text) {
                     Ok(frame) => frame,
                     Err(_) => {
-                        let _ = send_frame(structured_error(None, "invalid_json", "Invalid JSON frame"));
+                        if !send_frame(structured_error(None, "invalid_json", "Invalid JSON frame")) {
+                            break;
+                        }
                         continue;
                     }
                 };
@@ -203,12 +226,13 @@ pub(super) async fn handle_websocket(
                         let outgoing_tx = outgoing_tx.clone();
                         tokio::spawn(async move {
                             let outgoing = match dispatch(action, &state).await {
-                                Ok(value) => value,
+                                Ok(frame) => frame.into_text(),
                                 Err(OpError { code, message }) => {
                                     structured_error(request_id.as_deref(), code, &message)
+                                        .to_string()
                                 }
                             };
-                            let _ = outgoing_tx.send(Message::Text(outgoing.to_string().into()));
+                            let _ = outgoing_tx.send(Message::Text(outgoing.into())).await;
                         });
                         continue;
                     }
@@ -218,11 +242,11 @@ pub(super) async fn handle_websocket(
                     Ok(value) => value,
                     Err((code, message)) => structured_error(request_id.as_deref(), code, &message),
                 };
-                if send_frame(outgoing).is_err() {
+                if !send_frame(outgoing) {
                     break;
                 }
                 for replay in after_response {
-                    if send_frame(replay).is_err() {
+                    if !send_frame(replay) {
                         break 'connection;
                     }
                 }
@@ -230,7 +254,7 @@ pub(super) async fn handle_websocket(
             event = runtime_events.recv() => {
                 match event {
                     Ok(event) if subscriptions.contains(&event.target) => {
-                        if send_frame(runtime_event_frame(event)).is_err() {
+                        if !send_frame(runtime_event_frame(event)) {
                             break;
                         }
                     }
@@ -241,7 +265,7 @@ pub(super) async fn handle_websocket(
                             "event_sequence_gap",
                             "Runtime events were missed; request a snapshot",
                         );
-                        if send_frame(outgoing).is_err() {
+                        if !send_frame(outgoing) {
                             break;
                         }
                     }
@@ -251,7 +275,7 @@ pub(super) async fn handle_websocket(
             event = terminal_events.recv() => {
                 match event {
                     Ok((owner, outgoing)) if owner == terminal_owner => {
-                        if send_frame(outgoing).is_err() {
+                        if !send_frame(outgoing) {
                             break;
                         }
                     }
@@ -264,14 +288,14 @@ pub(super) async fn handle_websocket(
                     if !fanout_reaches(&kind, &frame) {
                         continue;
                     }
-                    if send_frame(frame).is_err() {
+                    if !send_frame(frame) {
                         break;
                     }
                 }
             }
             event = ui_events.recv() => {
                 if let Ok(kind) = event {
-                    if send_frame(json!({ "type": "ui_reload", "kind": kind })).is_err() {
+                    if !send_frame(json!({ "type": "ui_reload", "kind": kind })) {
                         break;
                     }
                 }
@@ -279,7 +303,7 @@ pub(super) async fn handle_websocket(
             event = git_events.recv() => {
                 match event {
                     Ok((owner, outgoing)) if owner == client_id => {
-                        if send_frame(outgoing).is_err() {
+                        if !send_frame(outgoing) {
                             break;
                         }
                     }
@@ -292,7 +316,12 @@ pub(super) async fn handle_websocket(
     if let Some((device_id, id)) = remote_socket {
         state.device_sockets.unregister(&device_id, id);
     }
+    // A full queue aborts the writer. A client that is not reading leaves
+    // `send` blocked, and waiting on that task would never close the socket.
     drop(outgoing_tx);
+    if writer_stuck.load(Ordering::Relaxed) {
+        writer.abort();
+    }
     let _ = writer.await;
     if let Ok(mut owners) = state.session_owners.lock() {
         owners.retain(|_, owner| owner != &client_id);
@@ -308,18 +337,27 @@ pub(super) async fn handle_websocket(
     }
 }
 
-/// Pairing requests are answered on the desktop only; a paired phone never sees them.
+/// Pairing requests and `ui.phone.*` preference changes reach the desktop only.
+/// A paired phone never sees them. Every other fan-out frame reaches every client.
 fn fanout_reaches(kind: &ClientKind, frame: &Value) -> bool {
-    let desktop_only = matches!(
-        frame.get("type").and_then(Value::as_str),
-        Some("phone_claim_pending" | "phone_claim_settled")
-    );
+    let frame_type = frame.get("type").and_then(Value::as_str);
+    let desktop_only = match frame_type {
+        Some("phone_claim_pending" | "phone_claim_settled") => true,
+        Some("preference_changed") => frame
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| key.starts_with("ui.phone.")),
+        _ => false,
+    };
     !(desktop_only && matches!(kind, ClientKind::Remote { .. }))
 }
 
 /// Grace before an owner's PTYs are reaped after its last socket closes. A
 /// reload reconnects with the same sessionStorage clientId well inside this.
 pub(crate) const TERMINAL_REAP_GRACE: Duration = Duration::from_secs(15);
+
+/// Frames waiting on one socket. Past this, that client is disconnected.
+const WS_OUTGOING_CAP: usize = 2048;
 
 pub(crate) fn track_connect(clients: &mut std::collections::HashMap<String, usize>, id: &str) {
     *clients.entry(id.to_owned()).or_insert(0) += 1;
@@ -378,17 +416,6 @@ pub(crate) fn runtime_request_timeout(command: &Value) -> Duration {
         Some("get_state") => RUNTIME_STATE_REQUEST_TIMEOUT,
         _ => RUNTIME_REQUEST_TIMEOUT,
     }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn extension_ui_requires_owner(event: &Value) -> bool {
-    if event.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
-        return false;
-    }
-    matches!(
-        event.get("method").and_then(Value::as_str),
-        Some("select" | "confirm" | "input" | "editor")
-    )
 }
 
 pub(super) fn runtime_event_frame(event: crate::pi::runtime::NativeRuntimeEvent) -> Value {
@@ -467,6 +494,31 @@ mod tests {
         assert!(fanout_reaches(&ClientKind::Desktop, &settled));
         assert!(!fanout_reaches(&phone, &settled));
         assert!(fanout_reaches(&phone, &json!({"type": "ui_reload"})));
+    }
+
+    #[test]
+    fn phone_preferences_reach_the_desktop_only() {
+        let phone = ClientKind::Remote {
+            device_id: "d".into(),
+            name: "Pixel".into(),
+            tier: Tier::Full,
+        };
+        let phone_pref = json!({
+            "type": "preference_changed",
+            "key": "ui.phone.allow",
+            "value": [],
+            "by": "desktop-a"
+        });
+        assert!(fanout_reaches(&ClientKind::Desktop, &phone_pref));
+        assert!(!fanout_reaches(&phone, &phone_pref));
+        let archived = json!({
+            "type": "preference_changed",
+            "key": "ui.sessions.archived",
+            "value": ["x"],
+            "by": "desktop-a"
+        });
+        assert!(fanout_reaches(&ClientKind::Desktop, &archived));
+        assert!(fanout_reaches(&phone, &archived));
     }
 
     #[tokio::test]

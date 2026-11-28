@@ -8,7 +8,7 @@ import { createFakeAdapter } from "../test-utils/fake-adapter.js";
 import { HostControlGateway } from "./control-gateway.js";
 import { PreferenceGateway } from "./preference-gateway.js";
 
-/** @param {ReturnType<typeof createFakeAdapter>} adapter @param {{ timeoutMs?: number }} [options] */
+/** @param {ReturnType<typeof createFakeAdapter>} adapter @param {{ timeoutMs?: number, ready?: () => Promise<void> }} [options] */
 function gatewayFor(adapter, options) {
   return new PreferenceGateway(new HostControlGateway(adapter), options);
 }
@@ -145,5 +145,31 @@ describe("PreferenceGateway", () => {
       operation: "get_preference",
       value: "large",
     });
+  });
+
+  test("sends only after ready and starts the timeout then", async () => {
+    vi.useFakeTimers();
+    const adapter = createFakeAdapter();
+    let resolveReady = () => {};
+    const ready = new Promise((resolve) => {
+      resolveReady = resolve;
+    });
+    const gateway = gatewayFor(adapter, { timeoutMs: 1000, ready: () => ready });
+    const pending = gateway.get("ui.chatFontSize");
+    const timedOut = expect(pending).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(adapter.sent).toHaveLength(0);
+    resolveReady();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(adapter.sent).toHaveLength(1);
+    expect(adapter.sent[0]).toMatchObject({
+      type: "host_request",
+      operation: "get_preference",
+      key: "ui.chatFontSize",
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(adapter.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await timedOut;
   });
 });

@@ -36,5 +36,6 @@
     "isError": false,
     "result": "ok"
   },
-  { "type": "agent_end" }
+  { "type": "agent_end" },
+  { "type": "agent_settled" }
 ]

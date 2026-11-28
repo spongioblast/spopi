@@ -6,7 +6,6 @@ import { onLocaleChange } from "../i18n/i18n.js";
 import { uiStore } from "../storage/ui-store.js";
 import { copyText } from "../ui/clipboard.js";
 import { showConflictDialog, showDirtyDialog } from "./file-preview-dialogs.js";
-import { abortPreviewGitDiff, fetchPreviewGitDiff } from "./file-preview-git-diff.js";
 import { abortPreviewTabLoad, loadPreviewTabContent } from "./file-preview-loader.js";
 import { switchPreviewMode } from "./file-preview-mode.js";
 import {
@@ -76,7 +75,6 @@ import { onLeadTabChange } from "./lead-tab.js";
  *     expectedMtimeMs?: number | null,
  *     force?: boolean,
  *   }) => Promise<Response>,
- *   readGitDiff?: (path: string, options?: { signal?: AbortSignal }) => Promise<Response>,
  *   rawUrlForPath?: (path: string) => string,
  * }} FilePreviewFileApi
  *
@@ -168,12 +166,6 @@ export class FilePreviewPanel {
     this.currentRenderer = null;
     /** @type {string} */
     this.workspaceRoot = "";
-    // gitDiff cache: tabId → { supported, patch, isNewFile, isDeletedFile } | null
-    /** @type {Map<string, unknown>} */
-    this.gitDiffCache = new Map();
-    // In-flight diff fetch abort controllers: tabId → AbortController
-    /** @type {Map<string, AbortController>} */
-    this.gitDiffControllers = new Map();
     /** @type {Map<string, number>} */
     this.loadTokens = new Map();
     /** @type {Map<string, AbortController>} */
@@ -481,16 +473,6 @@ export class FilePreviewPanel {
 
   _abortAllTabLoads() {
     for (const tabId of this.loadAbortControllers.keys()) this._abortTabLoad(tabId);
-    for (const tabId of [...this.gitDiffControllers.keys()]) abortPreviewGitDiff(this, tabId);
-    this.gitDiffCache.clear();
-  }
-
-  /**
-   * @param {string} tabId
-   * @param {string} filePath
-   */
-  _fetchGitDiff(tabId, filePath) {
-    return fetchPreviewGitDiff(this, tabId, filePath);
   }
 
   /** @param {string} tabId */

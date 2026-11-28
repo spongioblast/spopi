@@ -28,6 +28,22 @@ describe("liveLabel", () => {
     expect(liveLabel(state, "tool")).toBe("Running node --check app.js");
   });
 
+  it("names grep, find, and ls by the pattern or path", () => {
+    expect(
+      liveLabel(
+        stateWith({ kind: "other", name: "grep", args: { pattern: ` ${"q".repeat(60)}` } }),
+        "tool",
+      ),
+    ).toBe(`Searching ${"q".repeat(48)}`);
+    expect(
+      liveLabel(stateWith({ kind: "other", name: "find", args: { pattern: "*.md" } }), "tool"),
+    ).toBe("Finding *.md");
+    expect(liveLabel(stateWith({ kind: "other", name: "ls", args: {} }), "tool")).toBe("Listing .");
+    expect(
+      liveLabel(stateWith({ kind: "other", name: "ls", args: { path: "docs" } }), "tool"),
+    ).toBe("Listing docs");
+  });
+
   it("falls back to the phase once the tool is done", () => {
     const state = stateWith({ kind: "read", name: "read", args: { path: "a.js" } }, "done");
     expect(liveLabel(state, "streaming")).toBe("Writing the answer");

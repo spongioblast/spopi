@@ -37,9 +37,12 @@ async function resolveEntryId(action, { messagesElement, runtime, getTarget }) {
   const given = action.entryId;
   if (given) return given;
   const messageEl = action.messageEl?.closest?.(".message.user") ?? null;
-  const index = messageEl
-    ? [...messagesElement.querySelectorAll(".message.user")].indexOf(messageEl)
-    : -1;
+  const indexed = messageEl instanceof HTMLElement ? messageEl.dataset.userIndex : "";
+  const index = indexed
+    ? Number(indexed)
+    : messageEl
+      ? [...messagesElement.querySelectorAll(".message.user")].indexOf(messageEl)
+      : -1;
   if (index < 0) return null;
   const forkMessages = await runtime.request({ type: "get_fork_messages" }, getTarget());
   return forkMessages?.response?.data?.messages?.[index]?.entryId ?? null;
@@ -98,25 +101,40 @@ export function mountMessageForkHandler({
     return true;
   };
   const deps = { messagesElement, runtime, getTarget };
-  const unbind = setMessageActionDispatch(async (action) => {
-    if (action?.type === "message.fork") {
-      if (busy()) return;
-      try {
-        const entryId = await resolveEntryId(action, deps);
-        if (!entryId) return invalid();
-        const result = await runtime.request({ type: "fork", entryId }, getTarget(), {
-          idempotencyKey: randomId(),
-        });
-        const data = result?.response?.data;
-        if (data?.cancelled) return;
-        const from = getTarget();
-        if (getDiskHistoryFallback()?.sessionId === from.sessionId) setDiskHistoryFallback(null);
-        if (adoptForkedSession) await adoptForkedSession({ fromSessionId: from.sessionId });
-        else await hydrateSnapshotOnce();
+  /**
+   * @param {MessageAction} action
+   * @param {boolean} send
+   */
+  async function forkFrom(action, send) {
+    if (busy()) return;
+    try {
+      const entryId = await resolveEntryId(action, deps);
+      if (!entryId) return invalid();
+      const result = await runtime.request({ type: "fork", entryId }, getTarget(), {
+        idempotencyKey: randomId(),
+      });
+      const data = result?.response?.data;
+      if (data?.cancelled) return;
+      const from = getTarget();
+      if (getDiskHistoryFallback()?.sessionId === from.sessionId) setDiskHistoryFallback(null);
+      if (adoptForkedSession) await adoptForkedSession({ fromSessionId: from.sessionId });
+      else await hydrateSnapshotOnce();
+      if (!send) {
         prefill(input, composerAutoResize, data?.text);
-      } catch (error) {
-        showError(error);
+        return;
       }
+      const text = (typeof data?.text === "string" && data.text) || action.text || "";
+      if (!text) return;
+      await runtime.request({ type: "prompt", message: text }, getTarget(), {
+        idempotencyKey: randomId(),
+      });
+    } catch (error) {
+      showError(error);
+    }
+  }
+  const unbind = setMessageActionDispatch(async (action) => {
+    if (action?.type === "message.fork" || action?.type === "message.retry") {
+      await forkFrom(action, action.type === "message.retry");
       return;
     }
     if (action?.type !== "message.edit") return;

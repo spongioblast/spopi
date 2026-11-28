@@ -35,7 +35,6 @@ function mounted() {
       destroy() {},
     }),
   });
-  client.setWorkspaceGeneration(0);
   return { panel, client, send };
 }
 

@@ -2,12 +2,7 @@
 // ABOUTME: A metrics repaint keeps the chips.
 import { describe, expect, it } from "vitest";
 import { renderDockStatus } from "../dock/dock.js";
-import {
-  paintStatusFooter,
-  registerProblemsLanguageStatus,
-  registerStatusFooter,
-  setStatusCatalog,
-} from "./status-footer.js";
+import { paintStatusFooter, registerStatusFooter, setStatusCatalog } from "./status-footer.js";
 
 describe("paintStatusFooter", () => {
   it("renders one chip per key and keeps them across a metrics paint", () => {
@@ -46,23 +41,16 @@ describe("paintStatusFooter", () => {
     root.remove();
   });
 
-  it("leaves pi-lens-lsp out of the strip and forwards the text", () => {
+  it("shows a pi-lens-lsp status in the strip like any other extension", () => {
     const root = document.createElement("button");
     document.body.append(root);
     const unregister = registerStatusFooter(root);
-    /** @type {string[]} */
-    const seen = [];
-    const unregisterProblems = registerProblemsLanguageStatus((text) => {
-      seen.push(text);
-    });
     paintStatusFooter({
       build: "running",
       "pi-lens-lsp": "LSP Inactive",
     });
-    expect(root.querySelector('[data-status-key="build"]')).not.toBeNull();
-    expect(root.querySelector('[data-status-key="pi-lens-lsp"]')).toBeNull();
-    expect(seen.at(-1)).toBe("LSP Inactive");
-    unregisterProblems();
+    expect(root.querySelector('[data-status-key="build"]')?.textContent).toBe("running");
+    expect(root.querySelector('[data-status-key="pi-lens-lsp"]')?.textContent).toBe("LSP Inactive");
     unregister();
     root.remove();
   });

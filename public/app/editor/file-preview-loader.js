@@ -109,8 +109,13 @@ export async function loadPreviewTabContent(panel, tab) {
       return false;
     }
 
+    const lossy = data.lossy === true;
     const editable =
-      data.editable !== false && classification.editable && !data.truncated && !data.isBinary;
+      !lossy &&
+      data.editable !== false &&
+      classification.editable &&
+      !data.truncated &&
+      !data.isBinary;
     /** @type {Partial<FilePreviewTab>} */
     const loadedPatch = {
       loading: false,
@@ -122,6 +127,7 @@ export async function loadPreviewTabContent(panel, tab) {
       mimeType: data.mimeType,
       size: data.size,
       truncated: Boolean(data.truncated),
+      lossy,
       isBinary: Boolean(data.isBinary),
       editable,
       dirty: false,
@@ -139,8 +145,6 @@ export async function loadPreviewTabContent(panel, tab) {
     );
     panel.state.persist();
     await panel._mountIfActive(tab.id);
-    // Fire-and-forget git diff fetch (non-blocking, only when a workspace is known)
-    if (panel.workspaceRoot) void panel._fetchGitDiff(tab.id, tab.filePath);
     return true;
   } catch (error) {
     const errName =

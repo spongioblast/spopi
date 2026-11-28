@@ -8,6 +8,7 @@ import { promptDialog } from "../ui/dialog.js";
 import { randomId } from "../utils/random-id.js";
 import { createWorktreeFlow } from "../worktree/worktree-actions.js";
 import { pathKey } from "../worktree/worktree-model.js";
+import { setHomeWorktreeOffer } from "../worktree/worktree-offer.js";
 import { exportSessionHtml } from "./session-export.js";
 import { sessionMenuRows } from "./session-menu.js";
 import { closeProject, startProjectRename } from "./session-sidebar-project-actions.js";
@@ -100,14 +101,48 @@ export function showSessionContextMenu(sidebar, event, session) {
 /**
  * New worktree is only on the open project, and only when that project is a
  * git checkout that is not itself a linked worktree.
+ * @param {SessionSidebar | { openProject?: { projectPath?: string, isGit?: boolean, worktreeOf?: string } | null } | null | undefined} sidebar
+ */
+function canOfferNewWorktree(sidebar) {
+  const open = sidebar?.openProject;
+  return Boolean(open?.projectPath && open.isGit && !open.worktreeOf);
+}
+
+/**
  * @param {SessionSidebar} sidebar
  * @param {string} projectPath
  * @param {boolean} isOpen
  */
 function canStartWorktree(sidebar, projectPath, isOpen) {
   const open = sidebar.openProject;
-  if (!isOpen || !open?.isGit || open.worktreeOf) return false;
+  if (!isOpen || !canOfferNewWorktree(sidebar) || !open) return false;
   return pathKey(open.projectPath) === pathKey(projectPath);
+}
+
+/**
+ * The home button and the project menu share this dialog.
+ * @param {SessionSidebar} sidebar
+ */
+function openNewWorktree(sidebar) {
+  const open = sidebar?.openProject;
+  if (!open || !canOfferNewWorktree(sidebar)) return;
+  void createWorktreeFlow(
+    sidebar,
+    { path: open.projectPath, name: open.projectName || "", isCurrent: true },
+    startSessionIn,
+  );
+}
+
+/** @param {SessionSidebar} sidebar */
+export function mountHomeWorktree(sidebar) {
+  setHomeWorktreeOffer({
+    available: () => canOfferNewWorktree(sidebar),
+    open: () => openNewWorktree(sidebar),
+  });
+}
+
+export function unmountHomeWorktree() {
+  setHomeWorktreeOffer(null);
 }
 
 /** Methods SessionSidebar delegates to; `this` is the sidebar. */

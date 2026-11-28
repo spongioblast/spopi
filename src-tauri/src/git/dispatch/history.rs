@@ -46,18 +46,11 @@ pub(super) fn log(request: &GitRequest) -> DispatchResult {
     let (limit, before) = git_log_args(request.frame).map_err(command_failed)?;
     let log = request
         .service
-        .log(
-            request.owner,
-            &request.root,
-            request.generation,
-            limit,
-            before.as_deref(),
-        )
+        .log(&request.root, limit, before.as_deref())
         .map_err(command_failed)?;
     Ok(json!({
         "type": "git_log",
         "requestId": request.request_id,
-        "workspaceGeneration": request.generation,
         "commits": log.commits,
         "hasMore": log.has_more,
     }))
@@ -67,12 +60,11 @@ pub(super) fn log_detail(request: &GitRequest) -> DispatchResult {
     let oid = git_log_detail_args(request.frame).map_err(command_failed)?;
     let detail = request
         .service
-        .log_detail(request.owner, &request.root, request.generation, &oid)
+        .log_detail(&request.root, &oid)
         .map_err(command_failed)?;
     Ok(json!({
         "type": "git_log_detail",
         "requestId": request.request_id,
-        "workspaceGeneration": request.generation,
         "commit": detail,
     }))
 }
@@ -81,18 +73,11 @@ pub(super) fn commit_diff(request: &GitRequest) -> DispatchResult {
     let (oid, path) = git_commit_diff_args(request.frame).map_err(command_failed)?;
     let diff = request
         .service
-        .commit_diff(
-            request.owner,
-            &request.root,
-            request.generation,
-            &oid,
-            &path,
-        )
+        .commit_diff(&request.root, &oid, &path)
         .map_err(command_failed)?;
     Ok(json!({
         "type": "git_commit_diff",
         "requestId": request.request_id,
-        "workspaceGeneration": request.generation,
         "diff": diff,
     }))
 }

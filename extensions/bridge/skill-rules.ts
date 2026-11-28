@@ -3,6 +3,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { stripBom } from "./json-file.ts";
 import { basenamePosix, globMatch, toPosix } from "./skill-paths.ts";
 
 export function isOverride(entry: string): boolean {
@@ -20,7 +21,7 @@ export function readSettingsSkills(settingsPath: string): {
   if (!existsSync(settingsPath)) return { skills: [] };
   let text: string;
   try {
-    text = readFileSync(settingsPath, "utf-8");
+    text = stripBom(readFileSync(settingsPath, "utf-8"));
   } catch {
     return { skills: [] };
   }

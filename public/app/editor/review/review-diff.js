@@ -18,6 +18,7 @@ const openGaps = new Set();
  *   del?: number,
  *   emptyText?: string,
  *   undoAvailable?: boolean,
+ *   workingNote?: string,
  *   draftCount?: number,
  *   draftError?: string,
  *   file?: any,
@@ -50,7 +51,7 @@ export function renderReviewView(pane, view, handlers = {}) {
 }
 
 /**
- * @param {{ label?: string, scope?: string, total?: number, add?: number, del?: number, undoAvailable?: boolean }} view
+ * @param {{ label?: string, scope?: string, total?: number, add?: number, del?: number, undoAvailable?: boolean, workingNote?: string }} view
  * @param {{ onUndoTurn?: () => void, onRedoTurn?: () => void }} handlers
  */
 function viewHead(view, handlers) {
@@ -61,7 +62,9 @@ function viewHead(view, handlers) {
       class: "review-view-sum",
       text: summaryText(count, view.add || 0, view.del || 0),
     }),
-    el("span", { class: "review-spacer" }),
+    view.workingNote
+      ? el("span", { class: "review-working", text: view.workingNote })
+      : el("span", { class: "review-spacer" }),
     ...headActions(view, handlers),
   ]);
 }
@@ -170,6 +173,7 @@ function fileArticle(file, index, total, handlers) {
   }
   if (
     file.kind === "binary" ||
+    file.kind === "gone" ||
     file.kind === "outside" ||
     file.kind === "notRecorded" ||
     file.kind === "tooLarge" ||
@@ -233,6 +237,7 @@ function stepButton(text, labelKey, className, onClick) {
  * @param {any} file
  */
 function noticeText(file) {
+  if (file.kind === "gone") return t("review.gitGroupGone");
   if (file.kind === "app") return t("review.notice.app");
   if (file.kind === "outside") return t("review.notice.outside");
   if (file.kind === "notRecorded") return t("review.notice.notRecorded");

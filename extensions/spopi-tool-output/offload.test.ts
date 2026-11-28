@@ -82,6 +82,22 @@ describe("tool output offload", () => {
     expect(h.turnEnd(["entry-1"])).toBeUndefined();
   });
 
+  it("says the full output was not saved when Pi truncated and could not write its temp file", () => {
+    const h = harness();
+    const reason = "ENOSPC: no space left on device";
+    h.result("call_err", longLog(), {
+      details: {
+        truncation: { truncated: true, totalLines: 9000 },
+        fullOutputError: reason,
+      },
+    });
+    h.persist("entry-err", "call_err");
+    const boundary = h.turnEnd(["entry-err"]);
+    const edit = boundary?.entries[0] as { replacement: { content: string } };
+    expect(edit.replacement.content.split("\n")[0]).toBe(`Full output was not saved: ${reason}`);
+    expect(edit.replacement.content).not.toContain("saved in full");
+  });
+
   it("leaves short results, reads, and images alone", () => {
     const h = harness();
     expect(h.result("short", "ok")).toBeUndefined();

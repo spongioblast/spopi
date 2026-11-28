@@ -467,4 +467,40 @@ describe("ToolCardRenderer file references", () => {
     ).toEqual(["echo / echo", "echo / write_note"]);
     expect(container.querySelector(".tool-nested-more")).toBeNull();
   });
+
+  it("ends every card after a stopped tool batch", async () => {
+    vi.stubGlobal("fetch", makeFetchMock());
+    const { createI18n } = await importFreshI18n();
+    await createI18n();
+    const { ToolCardRenderer } = await import("./tool-card.js");
+    const container = document.createElement("div");
+    const renderer = new ToolCardRenderer(container);
+    for (const id of ["a", "b", "c"]) {
+      renderer.createToolCard({
+        toolCallId: id,
+        toolName: "bash",
+        args: { command: id },
+        status: "pending",
+      });
+    }
+    renderer.finalizeToolCard("a", { content: [{ type: "text", text: "ok" }] }, false);
+    // Stop does not paint cards. Pi then sends an error result for each call that had not started.
+    renderer.finalizeToolCard(
+      "b",
+      { content: [{ type: "text", text: "Operation aborted" }] },
+      true,
+    );
+    renderer.finalizeToolCard(
+      "c",
+      { content: [{ type: "text", text: "Operation aborted" }] },
+      true,
+    );
+    expect([...container.querySelectorAll(".tool-status")].map((el) => el.dataset.status)).toEqual([
+      "complete",
+      "error",
+      "error",
+    ]);
+    expect(container.querySelector(".tool-status.pending")).toBeNull();
+    expect(container.querySelector(".tool-status.streaming")).toBeNull();
+  });
 });

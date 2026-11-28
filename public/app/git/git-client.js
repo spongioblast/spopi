@@ -1,5 +1,5 @@
-// ABOUTME: Sends owner-scoped Git broker commands with workspace-generation binding.
-// ABOUTME: Correlates replies and clears pending requests when the workspace changes.
+// ABOUTME: Sends Git broker commands and correlates their replies.
+// ABOUTME: It does not decide which paths are safe to stage; the host does.
 
 /**
  * @typedef {{
@@ -8,13 +8,21 @@
  * }} GitPendingEntry
  */
 
+/**
+ * @typedef {{
+ *   message?: unknown,
+ *   expectedHeadOid?: unknown,
+ *   expectedIndexTreeOid?: unknown,
+ *   confirmPartial?: boolean,
+ *   amend?: boolean,
+ * }} GitCommitCommand
+ */
+
 export class GitClient {
   /** @type {((frame: Record<string, unknown>) => void) | undefined} */
   send;
   /** @type {number} */
   timeoutMs;
-  /** @type {number | null} */
-  generation;
   /** @type {number} */
   counter;
   /** @type {Map<string, GitPendingEntry>} */
@@ -31,19 +39,9 @@ export class GitClient {
   constructor({ send, timeoutMs = 10000 } = {}) {
     this.send = send;
     this.timeoutMs = timeoutMs;
-    this.generation = null;
     this.counter = 0;
     this.pending = new Map();
     this.pendingWrites = new Set();
-  }
-
-  /** @param {unknown} value @returns {boolean} */
-  setWorkspaceGeneration(value) {
-    const generation = Number(value);
-    if (!Number.isSafeInteger(generation) || generation < 0) return false;
-    if (this.generation !== null && this.generation !== generation) this.reset();
-    this.generation = generation;
-    return true;
   }
 
   /**
@@ -52,26 +50,22 @@ export class GitClient {
    * @returns {string | null}
    */
   command(payload = {}, frameType = "git_command") {
-    if (this.generation === null) return null;
     const requestId = `git-${++this.counter}`;
     this.send?.({
       type: frameType,
       requestId,
-      workspaceGeneration: this.generation,
       command: payload,
     });
     return requestId;
   }
 
   /**
-   * @param {unknown} snapshotId
    * @param {unknown} group
    * @param {unknown} pathBytesBase64
-   * @param {unknown} comparison
    * @returns {string | null}
    */
-  diff(snapshotId, group, pathBytesBase64, comparison) {
-    return this.command({ type: "diff", snapshotId, group, pathBytesBase64, comparison });
+  diff(group, pathBytesBase64) {
+    return this.command({ type: "diff", group, pathBytesBase64 });
   }
 
   /**
@@ -102,7 +96,6 @@ export class GitClient {
    * @returns {Promise<{ content: string, exists: boolean, binary: boolean }>}
    */
   fileAtHeadText(pathBytesBase64) {
-    if (this.generation === null) return Promise.reject(new Error("git_timeout"));
     const requestId = `git-${++this.counter}`;
     const promise = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -117,11 +110,13 @@ export class GitClient {
         resolve: (value) => {
           clearTimeout(timer);
           const frame =
-            /** @type {{ type?: string, error?: { message?: string }, content?: unknown, exists?: unknown, binary?: unknown } | null} */ (
+            /** @type {{ type?: string, error?: string | { message?: string }, content?: unknown, exists?: unknown, binary?: unknown } | null} */ (
               value
             );
           if (!frame || frame.type === "error" || frame.error) {
-            reject(new Error(frame?.error?.message || "git_command_failed"));
+            const detail = frame?.error;
+            const message = typeof detail === "string" ? detail : detail?.message;
+            reject(new Error(message || "git_command_failed"));
             return;
           }
           resolve({
@@ -135,7 +130,6 @@ export class GitClient {
     this.send?.({
       type: "git_command",
       requestId,
-      workspaceGeneration: this.generation,
       command: { type: "file_at_head", pathBytesBase64 },
     });
     return promise;
@@ -143,33 +137,19 @@ export class GitClient {
 
   /**
    * @param {unknown} operation
-   * @param {unknown} snapshotId
    * @param {unknown} entries
    * @returns {string | null}
    */
-  write(operation, snapshotId, entries) {
-    const requestId = this.command({ type: operation, snapshotId, entries });
+  write(operation, entries) {
+    const requestId = this.command({ type: operation, entries });
     if (requestId) this.pendingWrites.add(requestId);
     return requestId;
   }
 
   /** @param {unknown} message @returns {boolean} */
-  consumeWriteAck(message) {
-    if (!message || typeof message !== "object") return false;
-    const frame = /** @type {{ workspaceGeneration?: unknown, requestId?: unknown }} */ (message);
-    if (frame.workspaceGeneration !== this.generation) return false;
-    const requestId = frame.requestId;
-    if (typeof requestId !== "string" || !this.pendingWrites.has(requestId)) return false;
-    this.pendingWrites.delete(requestId);
-    return true;
-  }
-
-  /** @param {unknown} message @returns {boolean} */
   consumeWriteFailure(message) {
     if (!message || typeof message !== "object") return false;
-    const frame = /** @type {{ workspaceGeneration?: unknown, requestId?: unknown }} */ (message);
-    if (frame.workspaceGeneration !== this.generation) return false;
-    const requestId = frame.requestId;
+    const requestId = /** @type {{ requestId?: unknown }} */ (message).requestId;
     if (typeof requestId !== "string") return false;
     return this.pendingWrites.delete(requestId);
   }
@@ -214,14 +194,18 @@ export class GitClient {
   }
 
   /**
-   * @param {unknown} snapshotId
-   * @param {unknown} message
-   * @param {unknown} [confirmationToken]
-   * @param {boolean} [amend]
+   * @param {GitCommitCommand} command
    * @returns {string | null}
    */
-  commit(snapshotId, message, confirmationToken = null, amend = false) {
-    return this.command({ type: "commit", snapshotId, message, confirmationToken, amend });
+  commit({ message, expectedHeadOid, expectedIndexTreeOid, confirmPartial, amend } = {}) {
+    return this.command({
+      type: "commit",
+      message,
+      expectedHeadOid: expectedHeadOid ?? null,
+      expectedIndexTreeOid: expectedIndexTreeOid ?? null,
+      confirmPartial: confirmPartial === true,
+      amend: amend === true,
+    });
   }
 
   /**
@@ -231,7 +215,6 @@ export class GitClient {
    * @returns {Promise<unknown>}
    */
   sendAndAwait(payload, matcher = null, timeoutMs = this.timeoutMs) {
-    if (this.generation === null) return Promise.resolve(null);
     const requestId = `git-${++this.counter}`;
     const promise = this._await(
       requestId,
@@ -245,7 +228,6 @@ export class GitClient {
     this.send?.({
       type: "git_command",
       requestId,
-      workspaceGeneration: this.generation,
       command: payload,
     });
     return promise;
@@ -291,6 +273,5 @@ export class GitClient {
     for (const entry of this.pending.values()) entry.resolve(null);
     this.pending.clear();
     this.pendingWrites.clear();
-    this.generation = null;
   }
 }

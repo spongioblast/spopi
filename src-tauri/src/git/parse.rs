@@ -9,7 +9,6 @@ use std::time::Duration;
 
 pub(crate) fn record_outcome(
     request_id: &str,
-    generation: u64,
     status: &str,
     commit_oid: Option<String>,
     hook_changed_tree: bool,
@@ -18,7 +17,6 @@ pub(crate) fn record_outcome(
     let frame = serde_json::json!({
         "type": "git_commit_result",
         "requestId": request_id,
-        "workspaceGeneration": generation,
         "status": status,
         "commitOid": commit_oid,
         "hookChangedTree": hook_changed_tree,
@@ -379,9 +377,29 @@ pub(crate) fn git_command(root: &Path, args: impl IntoIterator<Item = OsString>)
     crate::platform::windows_child::hide_console(&mut command);
     command
 }
+
+/// A repository addressed by `--git-dir`, not by the process working tree.
+/// `work_tree` is set when the command reads or writes that checkout.
+pub(crate) fn git_command_shadow(
+    git_dir: &Path,
+    work_tree: Option<&Path>,
+    args: impl IntoIterator<Item = OsString>,
+) -> Command {
+    let mut prefixed = Vec::new();
+    prefixed.push(OsString::from("--git-dir"));
+    prefixed.push(git_dir.as_os_str().to_os_string());
+    if let Some(tree) = work_tree {
+        prefixed.push(OsString::from("--work-tree"));
+        prefixed.push(tree.as_os_str().to_os_string());
+    }
+    prefixed.extend(args);
+    git_command(work_tree.unwrap_or(git_dir), prefixed)
+}
+
 pub(crate) fn git_os(root: &Path, args: &[OsString]) -> Result<Vec<u8>, String> {
     let (stdout, stderr, success) =
         run_git(git_command(root, args.iter().cloned()), GIT_WRITE_DEADLINE)?;
+    // `git diff --no-index` exits 1 when the two files differ. That stdout is the patch.
     if success || args.iter().any(|arg| arg == "diff") && args.iter().any(|arg| arg == "--no-index")
     {
         Ok(stdout)

@@ -155,7 +155,7 @@ export function resolveComposerInput(input, catalog, options = {}) {
  */
 function defaultRuntimeIntent(message, options) {
   if (!options.working) return runtimeIntent("prompt", message, options.images);
-  return runtimeIntent(options.altKey ? "follow_up" : "steer", message, options.images);
+  return runtimeIntent(options.altKey ? "steer" : "follow_up", message, options.images);
 }
 
 /**

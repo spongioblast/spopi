@@ -42,3 +42,19 @@
 .messages::-webkit-scrollbar-thumb:hover {
   background: var(--border-bright);
 }
+
+.earlier-messages {
+  align-self: center;
+  margin: var(--space-1) 0;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.earlier-messages:hover {
+  color: var(--text);
+}

@@ -39,10 +39,3 @@ export function writeCookie(name, value, maxAgeSeconds) {
     // Sandboxed contexts have no cookie jar.
   }
 }
-
-/**
- * @param {string} name
- */
-export function expireCookie(name) {
-  writeCookie(name, "", 0);
-}

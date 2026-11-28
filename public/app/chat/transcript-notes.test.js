@@ -70,7 +70,7 @@ describe("context edits and unknown runtime events", () => {
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     const handle = createRuntimeEventHandler({
       metricsOverlay: { onRuntimeEvent() {}, phase: () => "idle" },
-      workbench: { noteLensResult() {} },
+      workbench: {},
       getTarget: () => ({}),
       sessionStatus: { isWaiting: () => false },
       t,
@@ -93,7 +93,7 @@ describe("context edits and unknown runtime events", () => {
     };
     const handle = createRuntimeEventHandler({
       metricsOverlay: { onRuntimeEvent() {}, phase: () => "working" },
-      workbench: { noteLensResult() {}, live: { show() {}, hide() {} } },
+      workbench: { live: { show() {}, hide() {} } },
       getTarget: () => ({}),
       sessionStatus,
       t,
@@ -102,6 +102,7 @@ describe("context edits and unknown runtime events", () => {
         handle(_target, event) {
           if (event.method === "select") expect(sessionStatus.waiting).toBe(true);
         },
+        resolveFromHost: (id) => id === "prompt-1",
       },
     });
     await handle({ type: "extension_ui_request", method: "select", id: "prompt-1" });

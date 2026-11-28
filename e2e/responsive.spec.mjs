@@ -64,20 +64,38 @@ try {
   }
   await desktop.goto(`http://127.0.0.1:${loopback}/app`, { waitUntil: "domcontentloaded" });
   await desktop.locator("html[data-host-connected='1']").waitFor({ timeout: 20000 });
-  await phonePage.goto(`https://127.0.0.1:${phone}/pair`, { waitUntil: "domcontentloaded" });
+  const pairUrl = await desktop.evaluate(async (port) => {
+    const response = await fetch("/api/phone/pair", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ host: "127.0.0.1", port: Number(port) }),
+    });
+    return (await response.json()).url;
+  }, phone);
+  assert.match(pairUrl || "", /\/pair#.+/, `pair url: ${pairUrl}`);
+  await phonePage.goto(pairUrl, { waitUntil: "domcontentloaded" });
   await phonePage.locator("input").fill("Pixel");
   await phonePage.locator("button").click();
   await phonePage.waitForFunction(
-    () => /^\d+ /.test(document.querySelector("#pair-status")?.textContent || ""),
+    () => {
+      const state = document.querySelector("#pair-status")?.getAttribute("data-state");
+      return (
+        state === "error" || (state === "wait" && document.querySelector("#pair-form")?.hidden)
+      );
+    },
     null,
     { timeout: 10000 },
   );
   const claimStatus = await phonePage.locator("#pair-status").textContent();
-  assert.match(claimStatus || "", /^200 /, `claim failed: ${claimStatus}`);
-  const tier = desktop.locator(".approval-tier");
+  assert.equal(
+    await phonePage.locator("#pair-status").getAttribute("data-state"),
+    "wait",
+    `claim failed: ${claimStatus}`,
+  );
+  const tier = desktop.locator(".phone-claim-dialog .phone-claim-tier");
   await tier.waitFor({ timeout: 20000 });
   await tier.selectOption("control");
-  await desktop.locator(".approval-choice").first().click();
+  await desktop.locator(".phone-claim-dialog .ui-button--primary").click();
   await phonePage.waitForURL((url) => !url.pathname.startsWith("/pair"), { timeout: 20000 });
   await phonePage.goto(
     `https://127.0.0.1:${phone}/app/workspaces/workspace-a/sessions/temporary-e2e`,

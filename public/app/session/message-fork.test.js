@@ -1,7 +1,7 @@
 // ABOUTME: Tests mountMessageForkHandler.
 // ABOUTME: Includes "forks from the nth user bubble when the event has no entry id, then adopts".
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { editMessage, forkMessage } from "../chat/message-actions.js";
+import { editMessage, forkMessage, retryMessage } from "../chat/message-actions.js";
 import { mountMessageForkHandler } from "./message-fork.js";
 
 const target = { workspaceId: "w", sessionId: "s1", instanceId: "i" };
@@ -86,6 +86,18 @@ describe("mountMessageForkHandler", () => {
     expect(m.navigateTree).toHaveBeenCalledWith("e1");
     expect(m.input.value).toBe("edited draft");
     expect(m.adoptForkedSession).not.toHaveBeenCalled();
+  });
+
+  it("retries the last reply by forking and sending that prompt", async () => {
+    const m = mount({ forkText: "fix the test" });
+    retryMessage({ entryId: "u9", text: "fix the test" });
+    await flush();
+    await flush();
+    expect(m.calls).toEqual(["fork", "prompt"]);
+    expect(m.runtime.request.mock.calls[0][0]).toEqual({ type: "fork", entryId: "u9" });
+    expect(m.runtime.request.mock.calls[1][0]).toEqual({ type: "prompt", message: "fix the test" });
+    expect(m.adoptForkedSession).toHaveBeenCalledWith({ fromSessionId: "s1" });
+    expect(m.input.value).toBe("");
   });
 
   it("refuses both actions while the agent is working", async () => {

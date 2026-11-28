@@ -8,6 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  piFullOutputError,
   piFullOutputPath,
   pruneOldOutputs,
   readWindows,
@@ -78,6 +79,15 @@ describe("save-output", () => {
     expect(piFullOutputPath({ fullOutputPath: outside })).toBeNull();
     expect(piFullOutputPath({ fullOutputPath: 42 })).toBeNull();
     expect(piFullOutputPath(undefined)).toBeNull();
+  });
+
+  it("reads Pi's fullOutputError and ignores a blank one", () => {
+    expect(piFullOutputError({ fullOutputError: "ENOSPC: no space left on device" })).toBe(
+      "ENOSPC: no space left on device",
+    );
+    expect(piFullOutputError({ fullOutputError: "  " })).toBeNull();
+    expect(piFullOutputError({ fullOutputPath: "C:\\Temp\\out.log" })).toBeNull();
+    expect(piFullOutputError(undefined)).toBeNull();
   });
 
   it("reads a large file as two windows", () => {

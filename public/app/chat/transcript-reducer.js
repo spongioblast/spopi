@@ -42,6 +42,7 @@ import {
  *   event?: { type?: string, [key: string]: unknown },
  *   frame?: RuntimeFrame,
  *   messages?: TranscriptMessage[],
+ *   historyPage?: unknown,
  *   sequence?: number,
  *   streaming?: boolean,
  *   target?: Partial<TranscriptState["target"]>,
@@ -326,7 +327,10 @@ export function reduceTranscript(state, event) {
     case "turn_end":
       return closeOpen(state, event);
     case "agent_end":
-    case "agent_settled": {
+      // Pi may still retry, recover, run queued messages, or continue from agent_before_settle.
+      return closeOpen(state, event);
+    case "agent_settled":
+    case "runtime_closed": {
       const closed = closeOpen(state, event);
       return withPhase(
         { ...closed, status: { ...closed.status, running: false } },

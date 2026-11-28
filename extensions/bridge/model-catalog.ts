@@ -8,6 +8,7 @@ import {
   type ProviderProtocol,
   testProviderConnectivity,
 } from "../custom-provider-probe";
+import { readJsonFile } from "./json-file";
 import { modelHealth } from "./model-calls";
 import type { RegistryInternals } from "./oauth-manager";
 import { readAuthConfig } from "./oauth-manager";
@@ -47,6 +48,8 @@ export type CatalogRegistry = {
     label?: string;
   };
   getProviderDisplayName: (provider: string) => string;
+  /** Providers that extensions registered at runtime (Pi's built-in catalog is not in it). */
+  getRegisteredProviderIds?: () => readonly string[];
   // The live pi registry resolves to ModelsRefreshResult; every caller here
   // awaits and discards it, so the contract only promises "awaitable".
   refresh: () => undefined | Promise<unknown>;
@@ -61,6 +64,18 @@ export const MODEL_REGISTRY_REFRESH_TIMEOUT_MS = 2_000;
 
 export function modelPreferenceKey(provider: string, modelId: string): string {
   return `${provider}/${modelId}`;
+}
+
+/**
+ * Default when the user has not flipped the visibility switch.
+ * A models.json entry is on. A provider an extension registered is on.
+ * A built-in catalog model is off.
+ */
+export function defaultModelVisible(
+  listedInModelsJson: boolean,
+  registeredByExtension: boolean,
+): boolean {
+  return listedInModelsJson || registeredByExtension;
 }
 
 export function normalizeModelHealth(value: unknown): ModelHealth {
@@ -96,7 +111,7 @@ export class ModelPreferencesStore {
   read(): Required<ModelPreferencesFile> {
     if (!fs.existsSync(this.path)) return { visibility: {}, health: {} };
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.path, "utf8")) as ModelPreferencesFile;
+      const parsed = readJsonFile(this.path) as ModelPreferencesFile;
       return {
         visibility:
           parsed.visibility &&
@@ -121,12 +136,12 @@ export class ModelPreferencesStore {
   }
 
   /**
-   * An explicit switch wins. Without one, a model the user listed in
-   * models.json is on, and a built-in catalog model is off.
+   * An explicit switch wins. Otherwise `fallback` is the default from
+   * `defaultModelVisible`.
    */
-  isVisible(provider: string, modelId: string, listed = false): boolean {
+  isVisible(provider: string, modelId: string, fallback = false): boolean {
     const value = this.read().visibility[modelPreferenceKey(provider, modelId)];
-    return typeof value === "boolean" ? value : listed;
+    return typeof value === "boolean" ? value : fallback;
   }
 
   setVisibility(provider: string, modelId: string, visible: boolean): void {
@@ -204,6 +219,7 @@ export async function buildModelCatalogUncached(
     new Set(allModels.map((model) => model.provider).filter(Boolean)),
   ).sort() as string[];
   const listed = listedModelKeys();
+  const registered = new Set(registry.getRegisteredProviderIds?.() ?? []);
 
   return {
     providers: providerNames.map((providerName) => {
@@ -233,7 +249,10 @@ export async function buildModelCatalogUncached(
               visible: preferences.isVisible(
                 providerName,
                 modelId,
-                listed.has(modelPreferenceKey(providerName, modelId)),
+                defaultModelVisible(
+                  listed.has(modelPreferenceKey(providerName, modelId)),
+                  registered.has(providerName),
+                ),
               ),
               health: preferences.getHealth(providerName, modelId),
             };
@@ -247,7 +266,7 @@ export async function buildModelCatalogUncached(
 export function listedModelKeys(configPath = modelsConfigPath()): Set<string> {
   const keys = new Set<string>();
   try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as {
+    const parsed = readJsonFile(configPath) as {
       providers?: Record<string, { models?: Array<{ id?: unknown }> }>;
     };
     for (const [provider, entry] of Object.entries(parsed.providers ?? {})) {
@@ -330,7 +349,7 @@ export async function resolveProviderApiKeyForHealthCheck(
     // ignore
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(modelsConfigPath(), "utf8")) as {
+    const parsed = readJsonFile(modelsConfigPath()) as {
       providers?: Record<string, { apiKey?: string }>;
     };
     const key = parsed.providers?.[provider]?.apiKey;

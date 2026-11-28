@@ -1,4 +1,4 @@
-// ABOUTME: Reads git status, validates snapshot paths, and serves path diffs.
+// ABOUTME: Reads git status and serves a path diff from a fresh status.
 // ABOUTME: Commits, history, and the WebSocket dispatcher live in sibling modules.
 
 use super::*;
@@ -6,58 +6,27 @@ use super::*;
 impl GitService {
     pub fn new() -> Self {
         Self {
-            snapshots: Arc::new(Mutex::new(HashMap::new())),
             write_slots: Arc::new(Mutex::new(HashMap::new())),
         }
     }
-    pub fn status(
-        &self,
-        owner: &str,
-        root: &Path,
-        generation: u64,
-    ) -> Result<GitStatusSnapshot, String> {
+    pub fn status(&self, root: &Path) -> Result<GitStatusSnapshot, String> {
         assert_workspace_root(root)?;
-        let output = git(root, &["status", "--porcelain=v2", "-z", "--branch"])?;
+        let output = git(
+            root,
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--untracked-files=all",
+            ],
+        )?;
         let parsed = parse_porcelain_v2_z(&output);
-        let id = format!(
-            "git-{}",
-            NEXT_SNAPSHOT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        self.prune(owner);
-        recover_lock(&self.snapshots).insert(
-            id.clone(),
-            SnapshotRecord {
-                owner: owner.into(),
-                root: root.to_path_buf(),
-                generation,
-                created: Instant::now(),
-                entries: parsed.entries.clone(),
-                head_state: parsed.head_state.clone(),
-                head_oid: None,
-                index_tree_oid: None,
-                partial_stage_token: None,
-                partial_stage_token_created: None,
-                amend: false,
-            },
-        );
-        self.enforce_limit(owner);
-        let head_oid = git(root, &["rev-parse", "--verify", "HEAD"])
-            .ok()
-            .map(|bytes| display_path(&bytes).trim().to_string())
-            .filter(|value| !value.is_empty());
-        let index_tree_oid = git(root, &["write-tree"])
-            .ok()
-            .map(|bytes| display_path(&bytes).trim().to_string())
-            .filter(|value| !value.is_empty());
+        let head_oid = git_line(root, &["rev-parse", "--verify", "HEAD"]);
+        let index_tree_oid = git_line(root, &["write-tree"]);
         let stats = change_stats(root, &parsed.head_state, parsed.counts.untracked);
         let remotes = remote::remote_names(root).unwrap_or_default();
-        if let Some(record) = recover_lock(&self.snapshots).get_mut(&id) {
-            record.head_state = parsed.head_state.clone();
-            record.head_oid = head_oid.clone();
-            record.index_tree_oid = index_tree_oid.clone();
-        }
         Ok(GitStatusSnapshot {
-            snapshot_id: id,
             head_state: parsed.head_state,
             head_oid,
             index_tree_oid,
@@ -73,24 +42,6 @@ impl GitService {
             truncated: parsed.truncated,
             entries: parsed.entries,
         })
-    }
-    pub(in crate::git) fn snapshot_for(
-        &self,
-        snapshot_id: &str,
-        owner: &str,
-        root: &Path,
-        generation: u64,
-    ) -> Result<SnapshotRecord, String> {
-        let store = recover_lock(&self.snapshots);
-        let record = store.get(snapshot_id).ok_or("stale snapshot")?;
-        if record.owner != owner
-            || record.root != root
-            || record.generation != generation
-            || record.created.elapsed() > SNAPSHOT_TTL
-        {
-            return Err("stale snapshot".into());
-        }
-        Ok(record.clone())
     }
     pub(crate) fn belongs_to_group(&self, entry: &GitStatusEntry, group: &str) -> bool {
         match group {
@@ -108,84 +59,52 @@ impl GitService {
         }
     }
 
-    pub fn validate_path(
-        &self,
-        snapshot_id: &str,
-        owner: &str,
-        root: &Path,
-        generation: u64,
-        path_bytes: &[u8],
-    ) -> Result<(), String> {
-        let mut store = recover_lock(&self.snapshots);
-        let record = store.get(snapshot_id).ok_or("stale snapshot")?;
-        if record.owner != owner
-            || record.root != root
-            || record.generation != generation
-            || record.created.elapsed() > SNAPSHOT_TTL
-        {
-            store.remove(snapshot_id);
-            return Err("stale snapshot".into());
-        }
-        if path_bytes.starts_with(b":(")
-            || !record.entries.iter().any(|entry| {
-                BASE64.decode(&entry.path_bytes_base64).ok().as_deref() == Some(path_bytes)
-            })
-        {
-            return Err("unauthorized path".into());
-        }
-        Ok(())
-    }
-    #[allow(clippy::too_many_arguments)]
     pub fn diff(
         &self,
-        snapshot_id: &str,
-        owner: &str,
         root: &Path,
-        generation: u64,
         group: &str,
         path_bytes: &[u8],
-        comparison: &str,
     ) -> Result<GitDiffResponse, String> {
-        self.validate_path(snapshot_id, owner, root, generation, path_bytes)?;
-        let snapshot = self.snapshot_for(snapshot_id, owner, root, generation)?;
-        let entry = snapshot
-            .entries
-            .iter()
-            .find(|item| BASE64.decode(&item.path_bytes_base64).ok().as_deref() == Some(path_bytes))
+        assert_workspace_root(root)?;
+        if !matches!(group, "staged" | "changes" | "untracked" | "head") {
+            return Err("unsupported diff group".into());
+        }
+        if path_bytes.starts_with(b":(") {
+            return Err("stale path".into());
+        }
+        let entry = status_entries(root)?
+            .into_iter()
+            .find(|item| entry_has_path(item, path_bytes))
             .ok_or("stale path")?;
-        let expected_comparison = match group {
-            "staged" => "staged",
-            "changes" => "changes",
-            "untracked" => "untracked",
-            _ => return Err("unsupported diff group".into()),
-        };
-        if !self.belongs_to_group(entry, group) || comparison != expected_comparison {
-            return Err("unauthorized diff".into());
+        // `head` is every uncommitted change of the file, whichever group it is in.
+        if group != "head" && !self.belongs_to_group(&entry, group) {
+            return Err("stale path".into());
         }
         let path = path_arg(path_bytes);
-        let args: Vec<OsString> = match comparison {
-            "staged" => vec![
+        let args = match group {
+            "staged" => Ok(vec![
                 "--literal-pathspecs".into(),
                 "diff".into(),
                 "--cached".into(),
                 "--".into(),
                 path,
-            ],
-            "changes" => vec![
+            ]),
+            "changes" => Ok(vec![
                 "--literal-pathspecs".into(),
                 "diff".into(),
                 "--".into(),
                 path,
-            ],
-            "untracked" => vec![
+            ]),
+            "untracked" => Ok(vec![
                 "--literal-pathspecs".into(),
                 "diff".into(),
                 "--no-index".into(),
                 "/dev/null".into(),
                 path,
-            ],
-            _ => return Err("unsupported comparison".into()),
-        };
+            ]),
+            "head" => head_diff_args(root, &entry, path),
+            _ => Err("unsupported diff group".into()),
+        }?;
         let mut patch = git_os(root, &args)?;
         let truncated = patch.len() > MAX_DIFF_BYTES;
         patch.truncate(MAX_DIFF_BYTES);
@@ -210,34 +129,53 @@ impl GitService {
             None
         };
         Ok(GitDiffResponse {
-            snapshot_id: snapshot_id.into(),
-            comparison: comparison.into(),
             path_bytes_base64: BASE64.encode(path_bytes),
             raw_patch: String::from_utf8_lossy(&patch).to_string(),
             truncated,
             fallback_reason,
         })
     }
-    fn prune(&self, owner: &str) {
-        recover_lock(&self.snapshots)
-            .retain(|_, record| record.owner != owner || record.created.elapsed() <= SNAPSHOT_TTL);
+}
+
+/// Working tree against HEAD, or the untracked whole-file comparison.
+/// A repository with no commits is compared to the empty tree.
+fn head_diff_args(
+    root: &Path,
+    entry: &GitStatusEntry,
+    path: OsString,
+) -> Result<Vec<OsString>, String> {
+    if entry.entry_kind == "untracked" {
+        return Ok(vec![
+            "--literal-pathspecs".into(),
+            "diff".into(),
+            "--no-index".into(),
+            "/dev/null".into(),
+            path,
+        ]);
     }
-    fn enforce_limit(&self, owner: &str) {
-        let mut store = recover_lock(&self.snapshots);
-        while store
-            .values()
-            .filter(|record| record.owner == owner)
-            .count()
-            > MAX_SNAPSHOTS_PER_OWNER
-        {
-            if let Some(id) = store
-                .iter()
-                .filter(|(_, record)| record.owner == owner)
-                .min_by_key(|(_, record)| record.created)
-                .map(|(id, _)| id.clone())
-            {
-                store.remove(&id);
-            }
-        }
+    let base = match git_line(root, &["rev-parse", "--verify", "HEAD"]) {
+        Some(oid) => oid,
+        None => empty_tree_oid(root)?,
+    };
+    let mut args = vec![
+        "--literal-pathspecs".into(),
+        "diff".into(),
+        OsString::from(base),
+        "--".into(),
+    ];
+    if let Some(original) = entry_original_bytes(entry) {
+        args.push(path_arg(&original));
     }
+    args.push(path);
+    Ok(args)
+}
+
+/// `hash-object` of an empty stdin. SHA-1 and SHA-256 repositories differ.
+fn empty_tree_oid(root: &Path) -> Result<String, String> {
+    let bytes = git(root, &["hash-object", "-t", "tree", "--stdin"])?;
+    let oid = String::from_utf8_lossy(&bytes).trim().to_string();
+    if oid.is_empty() {
+        return Err("empty tree".into());
+    }
+    Ok(oid)
 }

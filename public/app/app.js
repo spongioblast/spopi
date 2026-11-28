@@ -10,17 +10,22 @@ import {
   removeHeldFollowUp,
   setPiFollowUpCount,
 } from "./chat/follow-up-hold.js";
+import { revealHistoryQuery } from "./chat/history-window-host.js";
 import { createManualCompaction } from "./chat/manual-compaction.js";
 import { mountChatFileActions } from "./chat/mount-chat-file-actions.js";
 import { mountHistory } from "./chat/mount-history.js";
 import { onNextSettled } from "./chat/on-next-settled.js";
+import { mountPiExitBanner } from "./chat/pi-exit-banner.js";
 import { mountPiHungNotice } from "./chat/pi-hung-notice.js";
 import { createPiWatchdog } from "./chat/pi-watchdog.js";
+import { mountRetryReply } from "./chat/retry-reply.js";
 import { RpivTodoMirrorPanel } from "./chat/rpiv-todo-mirror.js";
 import { createDeferredRuntimeHandler, createRuntimeEventHandler } from "./chat/runtime-events.js";
 import { createForegroundSettle } from "./chat/settle-foreground.js";
+import { rememberSteer } from "./chat/steer-images.js";
 import { cancelQueuedMessage, reorderQueue, stopRun } from "./chat/stop-run.js";
 import { paintExtensionNotice } from "./chat/turn-block.js";
+import { rememberTurnProjectRoot } from "./chat/turn-files.js";
 import { createUndoMarker } from "./chat/undo-marker.js";
 import { showApprovalOrDialog as showNativeDialog } from "./composer/approval-bar.js";
 import { mountComposerAutoResize } from "./composer/composer-autoresize.js";
@@ -31,15 +36,16 @@ import { mountComposerSlashMenu } from "./composer/composer-slash-menu.js";
 import { mountGuardChip } from "./composer/guard-chip.js";
 import { createModelConfigRefresh } from "./composer/model-config-refresh.js";
 import { mountModelControls } from "./composer/model-controls.js";
-import { mountComposer } from "./composer/mount-composer.js";
+import { disarmSteer, mountComposer } from "./composer/mount-composer.js";
 import { createPiBuiltinCommands } from "./composer/pi-builtin-commands.js";
 import { createSendModelGate } from "./composer/send-model-gate.js";
+import { rememberDraftComposer } from "./composer/session-drafts.js";
 import { buildCommandCatalog } from "./composer/slash-commands.js";
 import { mountCenterRepaint } from "./editor/center-paint.js";
 import { createFilePreviewFollow } from "./editor/file-preview-follow.js";
 import { mountFilePreview } from "./editor/mount-file-preview.js";
 import { connectReviewPane } from "./editor/review/connect-review-pane.js";
-import { mountReviewPane } from "./editor/review-pane.js";
+import { mountReviewPane, reviewTurnSettled } from "./editor/review-pane.js";
 import { CustomUiPanel } from "./extension-ui/custom-ui-panel.js";
 import { ExtensionCommandCompatibility } from "./extension-ui/extension-command-compatibility.js";
 import { createExtensionUiHooks } from "./extension-ui/extension-ui-hooks.js";
@@ -79,6 +85,7 @@ import {
 import { mountSettingsPanel } from "./settings/settings-panel.js";
 import { mountAppChrome } from "./shell/app-chrome.js";
 import { mountAppUpdater } from "./shell/app-updater.js";
+import { mountCloseGuard } from "./shell/close-guard.js";
 import { toggleExclusiveSideView } from "./shell/exclusive-side-panel.js";
 import { isFilePanelShortcut, isMacOS } from "./shell/file-panel-shortcut.js";
 import { maybeShowFirstRun } from "./shell/first-run.js";
@@ -100,10 +107,7 @@ import { runFileInTerminal } from "./terminal/run-file.js";
 import { mountTerminalPanel } from "./terminal/terminal-panel-integration.js";
 import { applyTheme, getCurrentTheme, hydrateThemePreference } from "./theme/themes.js";
 import { ConfigGateway } from "./transport/config-gateway.js";
-import {
-  createConfigGatewayConnectionListener,
-  signalConfigGatewayReady,
-} from "./transport/config-gateway-readiness.js";
+import { createConfigGatewayConnectionListener } from "./transport/config-gateway-readiness.js";
 import { HostControlGateway } from "./transport/control-gateway.js";
 import { HostDataGateway } from "./transport/data-gateway.js";
 import { watchHostReconnect } from "./transport/host-reconnect.js";
@@ -165,6 +169,13 @@ import { parseAppRoute, replaceTemporarySessionRoute } from "./utils/router.js";
 // TDZ and cause "Cannot access 'snapshotInFlight' before initialization" when
 // the handler fires before module evaluation reaches the `let` line.
 let snapshotInFlight = false;
+let snapshotPending = false;
+let snapshotEpoch = 0;
+let snapshotFollowUp = false;
+/** @type {(sequence: number) => Promise<void>} */
+let replayAfterSnapshot = async () => {};
+/** @type {() => void} */
+let clearSnapshotBuffer = () => {};
 // Status lives in its own module so hooks can fire while this file is paused
 // on a later `await` without hitting TDZ on `let statusKind`.
 const sessionStatus = createSessionStatus({ t });
@@ -379,6 +390,7 @@ const control = new HostControlGateway(
   /** @type {import("./transport/control-gateway.js").HostControlAdapter} */ (
     /** @type {unknown} */ (adapter)
   ),
+  { ready: () => adapter.ready() },
 );
 /** @type {unknown[]} */
 let piPackages = [];
@@ -396,7 +408,10 @@ const config = new ConfigGateway(
     /** @type {unknown} */ ({
       runtime,
       getTarget: () => target,
-      waitUntilReady: () => (configGatewayTargetReady ? Promise.resolve() : configGatewayReady),
+      waitUntilReady: async () => {
+        await adapter.ready();
+        if (!configGatewayTargetReady) await configGatewayReady;
+      },
     })
   ),
 );
@@ -513,9 +528,8 @@ if (workbench.dock?.dataset.activeTab === "terminal") {
 void refreshPiPackages().then(() => workbench.refreshPackages?.());
 const metricsOverlay = workbench.metricsOverlay;
 const handleRuntimeEvent = createDeferredRuntimeHandler();
-const preferences = new PreferenceGateway(control);
+const preferences = new PreferenceGateway(control, { ready: () => adapter.ready() });
 createUiStoreBinding(preferences);
-void hydrateUiStore(preferences);
 void hydrateThemePreference(preferences);
 void hydrateLanguagePreference(preferences);
 workbench.attachPreferences?.(preferences);
@@ -561,11 +575,17 @@ const { panel: filePreviewPanel, openWorkspaceRelativePath } = mountFilePreview(
     })
   ),
 );
+mountCloseGuard({
+  filePanel: filePreviewPanel,
+  terminalPanel: terminalIntegration?.panel ?? null,
+});
 const getWorkspacePath = async () => {
   try {
     const response = await data.workspaceInfo(target.workspaceId || "");
     const frame = /** @type {{ info?: { path?: string }, path?: string }} */ (response);
-    return frame?.info?.path ?? frame?.path ?? "";
+    const path = frame?.info?.path ?? frame?.path ?? "";
+    if (path) rememberTurnProjectRoot(path);
+    return path;
   } catch {
     return "";
   }
@@ -839,6 +859,11 @@ const {
       toolRenderer,
       t,
       getTarget: () => target,
+      loadHistoryPage: (
+        /** @type {string} */ workspaceId,
+        /** @type {string} */ sessionId,
+        /** @type {Record<string, unknown>} */ query,
+      ) => data.readSessionMessages(workspaceId, sessionId, query),
       applyActiveSearchHighlight,
       getLiveProcessGroup: () => liveProcessGroup,
       setLiveProcessGroup: (/** @type {unknown} */ group) => {
@@ -853,6 +878,7 @@ const {
       composerModel,
       runtime,
       hydrateHeaderSessionStats,
+      getProjectRoot: getWorkspacePath,
       late: historyLate,
     })
   ),
@@ -865,19 +891,24 @@ document.addEventListener("spopi-notice", (event) => {
 });
 
 const PI_HUNG_SNOOZE_MS = 5 * 60_000;
+const restartPi = async () => {
+  const { workspaceId, sessionId } = target;
+  if (!workspaceId || !sessionId) return;
+  try {
+    await control.restartRuntime(workspaceId, sessionId);
+    window.location.reload();
+  } catch (error) {
+    showError(error);
+  }
+};
 const piHungNotice = mountPiHungNotice(chrome.composer.inputArea, {
   t,
-  onRestart: async () => {
-    const { workspaceId, sessionId } = target;
-    if (!workspaceId || !sessionId) return;
-    try {
-      await control.restartRuntime(workspaceId, sessionId);
-      window.location.reload();
-    } catch (error) {
-      showError(error);
-    }
-  },
+  onRestart: restartPi,
   onWait: () => piWatchdog.snooze(PI_HUNG_SNOOZE_MS),
+});
+const piExitBanner = mountPiExitBanner(chrome.composer.inputArea, {
+  t,
+  onRestart: restartPi,
 });
 const piWatchdog = createPiWatchdog({
   ping: () => runtime.request({ type: "get_state" }, target),
@@ -886,7 +917,7 @@ const piWatchdog = createPiWatchdog({
   onAlive: () => piHungNotice.hide(),
 });
 
-subscribeRuntimeFrames({
+const runtimeFrames = subscribeRuntimeFrames({
   runtime,
   config,
   getTarget: () => /** @type {{ instanceId: string, sessionId?: string }} */ (target),
@@ -906,10 +937,20 @@ subscribeRuntimeFrames({
     ),
   hydrateSnapshot: () => hydrateSnapshotOnce(),
   showError,
+  isSnapshotPending: () => snapshotInFlight || snapshotPending,
+  reloadSidebar: () => sidebar?.load?.({ quiet: true }),
+});
+replayAfterSnapshot = runtimeFrames.replayAfter;
+clearSnapshotBuffer = runtimeFrames.clearBuffer;
+document.addEventListener("spopi-host-reconnected", (event) => {
+  const detail = /** @type {CustomEvent<{ restarted?: boolean }>} */ (event).detail;
+  // A restarted host reloads the page from transport/host-reconnect.js.
+  if (detail?.restarted) return;
+  snapshotPending = true;
+  void hydrateSnapshotOnce().catch(showError);
 });
 createConfigGatewayConnectionListener({
   adapter,
-  isReady: () => configGatewayTargetReady,
   onDisconnected: () => setStatus("disconnected"),
 });
 watchHostReconnect({ setStatus });
@@ -1015,6 +1056,26 @@ const bootstrap = createSessionRuntime(
       set snapshotInFlight(value) {
         snapshotInFlight = value;
       },
+      get snapshotPending() {
+        return snapshotPending;
+      },
+      set snapshotPending(value) {
+        snapshotPending = value;
+      },
+      get snapshotEpoch() {
+        return snapshotEpoch;
+      },
+      set snapshotEpoch(value) {
+        snapshotEpoch = value;
+      },
+      get snapshotFollowUp() {
+        return snapshotFollowUp;
+      },
+      set snapshotFollowUp(value) {
+        snapshotFollowUp = value;
+      },
+      replayBufferedFrames: (/** @type {number} */ sequence) => replayAfterSnapshot(sequence),
+      clearBufferedFrames: () => clearSnapshotBuffer(),
       get commandCatalog() {
         return commandCatalog;
       },
@@ -1127,7 +1188,6 @@ const bootstrap = createSessionRuntime(
       renderHistory,
       hydrateFromSnapshot,
       resolveConfigGatewayReady,
-      signalConfigGatewayReady,
       cancelQueueItem,
       reorderQueueItem,
       syncSessionInfo,
@@ -1160,11 +1220,12 @@ const { hydrateSnapshotOnce, adoptTarget, handleBackgroundRuntimeEvent, setupSes
 setPiFollowUpCount(() => bootstrap.getState().queue?.followUp?.length ?? 0);
 const sendRuntimeRequest = runtime.request.bind(runtime);
 runtime.request = (command, requestTarget, options = {}) => {
+  const requestOptions = /** @type {{ deliverToPi?: boolean, requeue?: boolean }} */ (options);
   if (
     command &&
     typeof command === "object" &&
     /** @type {{ type?: string }} */ (command).type === "follow_up" &&
-    !options.deliverToPi &&
+    !requestOptions.deliverToPi &&
     bootstrap.isWorking()
   ) {
     const sessionId =
@@ -1174,6 +1235,15 @@ runtime.request = (command, requestTarget, options = {}) => {
     const held = /** @type {{ message?: unknown, images?: unknown[] }} */ (command);
     holdFollowUp(sessionId, held.message, held.images);
     return /** @type {ReturnType<typeof sendRuntimeRequest>} */ (Promise.resolve({ held: true }));
+  }
+  if (
+    command &&
+    typeof command === "object" &&
+    /** @type {{ type?: string }} */ (command).type === "steer" &&
+    !requestOptions.requeue
+  ) {
+    const steered = /** @type {{ message?: unknown, images?: unknown[] }} */ (command);
+    rememberSteer(steered.message, steered.images);
   }
   return sendRuntimeRequest(command, requestTarget, options);
 };
@@ -1328,6 +1398,17 @@ mountComposer(
     })
   ),
 );
+if (input) {
+  rememberDraftComposer(
+    /** @type {Parameters<typeof rememberDraftComposer>[0]} */ (
+      /** @type {unknown} */ ({
+        input,
+        images: imageAttachments,
+        resize: composerAutoResize,
+      })
+    ),
+  );
+}
 const slashMenu = mountComposerSlashMenu(
   /** @type {Parameters<typeof mountComposerSlashMenu>[0]} */ (
     /** @type {unknown} */ ({
@@ -1433,6 +1514,13 @@ mountAppKeyboardShortcuts({
 });
 convNav.mount();
 
+mountRetryReply({
+  messagesElement: /** @type {HTMLElement | null} */ (messagesElement),
+  subscribe: (fn) => bootstrap.subscribe(fn),
+  getState: () => bootstrap.getState(),
+  t,
+});
+
 await bootstrap.start();
 
 /** @param {{ workspaceId?: string, sessionId?: string }} currentRoute */
@@ -1471,6 +1559,9 @@ const foregroundSettle = createForegroundSettle({
   messageRenderer,
   messagesElement,
   t,
+  reviewTurnSettled,
+  disarmSteer,
+  getProjectRoot: getWorkspacePath,
 });
 
 handleRuntimeEvent.start(
@@ -1480,6 +1571,7 @@ handleRuntimeEvent.start(
         sessionRuntime: bootstrap,
         metricsOverlay,
         workbench,
+        piExit: piExitBanner,
         assistantMessageStream,
         setStatus,
         contextUsage,
@@ -1511,6 +1603,7 @@ handleRuntimeEvent.start(
           adopt: adoptStreamingMessage,
           fold: foldStepIntoLiveTurn,
           step: setLiveStep,
+          continueBelow: continueLiveTurnBelow,
         },
         getStreaming: () => ({ startedAt: streamingStartedAt, element: streamingElement }),
         setStreaming: (/** @type {unknown} */ startedAt, /** @type {unknown} */ element) => {
@@ -1573,7 +1666,14 @@ function applyActiveSearchHighlight({ scrollToFirst = true } = {}) {
     messageRenderer.clearSearchHighlights();
     return 0;
   }
-  return messageRenderer.highlightSearchQuery(query, { scrollToFirst });
+  const revealed = revealHistoryQuery(query);
+  const paint = () => messageRenderer.highlightSearchQuery(query, { scrollToFirst });
+  if (typeof revealed === "object" && revealed && typeof revealed.then === "function") {
+    const shown = paint();
+    void revealed.then(() => paint());
+    return shown;
+  }
+  return paint();
 }
 
 /** @param {unknown} result */

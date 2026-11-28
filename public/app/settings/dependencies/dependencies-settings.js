@@ -9,7 +9,6 @@ import { tauriRelaunch } from "../live-debug-setting.js";
 import { agentBrowserSwitch } from "./agent-browser-switch.js";
 import { actionButton, dependencyRow } from "./dependency-row.js";
 import { mountInstallJob } from "./install-job.js";
-import { surfCard } from "./surf-card.js";
 
 /**
  * @param {ParentNode | null | undefined} root
@@ -20,9 +19,6 @@ import { surfCard } from "./surf-card.js";
  *     startDependencyInstall?: (kind: string) => Promise<unknown>,
  *     dependencyInstallStatus?: (kind: string) => Promise<unknown>,
  *     cancelDependencyInstall?: (kind: string) => Promise<unknown>,
- *     surfExtensionPath?: () => Promise<string>,
- *     surfConnect?: (id: string, browser: string) => Promise<{ ok?: boolean, lines?: string[] }>,
- *     openBrowserExtensions?: (browser: string) => Promise<unknown>,
  *   } | null,
  *   preferences?: { get: (key: string) => Promise<unknown>, set: (key: string, value: unknown) => Promise<unknown> } | null,
  *   configGateway?: { call: (op: string, params?: Record<string, unknown>) => Promise<unknown> } | null,
@@ -38,7 +34,6 @@ export function mountDependenciesSettings(root, deps = {}) {
     ...settingsPage(t("settings.dependencies.title"), "settings.dependencies.title", [page]),
   );
   let destroyed = false;
-  let attempt = 0;
   /** @type {Map<string, { destroy?: () => void }>} */
   const jobs = new Map();
 
@@ -54,7 +49,7 @@ export function mountDependenciesSettings(root, deps = {}) {
     if (destroyed) return;
     /** @type {Record<string, { state?: string }>} */
     const runningJobs = {};
-    for (const kind of ["node", "browser", "surf"]) {
+    for (const kind of ["node", "browser"]) {
       const status = await deps.control?.dependencyInstallStatus?.(kind);
       if (status && typeof status === "object") {
         runningJobs[kind] = /** @type {{ state?: string }} */ (status);
@@ -91,16 +86,10 @@ export function mountDependenciesSettings(root, deps = {}) {
   function run() {
     Promise.resolve()
       .then(load)
-      .catch(() => {
-        if (!destroyed && attempt < 10) {
-          attempt += 1;
-          setTimeout(run, 1000);
-        }
-      });
+      .catch(() => {});
   }
   return {
     reload() {
-      attempt = 0;
       run();
     },
     destroy() {
@@ -131,7 +120,6 @@ export function renderDependencies(page, report, deps = {}) {
   const agent = report?.agentBrowser || { state: "unknown" };
   const npm = report?.npm || { state: "unknown" };
   const browser = report?.browser || { state: "unknown" };
-  const surf = report?.surf || { state: "unknown" };
   const linux = (deps.platform || globalThis.navigator?.userAgent || "").includes("Linux");
   const header = el("div", { class: "settings-intro" }, [
     el("p", { class: "settings-help", text: t("settings.dependencies.intro") }),
@@ -162,10 +150,6 @@ export function renderDependencies(page, report, deps = {}) {
     status: npm,
     actions: npmActions(npm),
   });
-  const both =
-    agent.enabled !== false && surf.enabled
-      ? el("p", { class: "settings-help", text: t("settings.dependencies.browser.both") })
-      : null;
   page.replaceChildren(
     header,
     settingsCard(
@@ -180,17 +164,6 @@ export function renderDependencies(page, report, deps = {}) {
         relaunch,
       }),
       browserRow(browser, linux),
-      surfCard({
-        report: surf,
-        npmOk: npm.state === "ok",
-        control: deps.control,
-        configGateway: deps.configGateway,
-        relaunch,
-        onReload: deps.onReload,
-        onJob: deps.onJob,
-        jobRunning: deps.runningJobs?.surf?.state === "running",
-      }),
-      both,
     ]),
   );
   resumeRunningJobs(page, deps);
@@ -299,7 +272,7 @@ export function renderDependencies(page, report, deps = {}) {
  */
 function resumeRunningJobs(page, deps) {
   if (!deps.control || !deps.runningJobs) return;
-  for (const kind of ["node", "browser", "surf"]) {
+  for (const kind of ["node", "browser"]) {
     if (deps.runningJobs[kind]?.state !== "running") continue;
     const slot = page.querySelector(`[data-dependency-job="${kind}"]`);
     if (!slot || !("replaceChildren" in slot)) continue;

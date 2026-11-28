@@ -17,6 +17,7 @@ let restartNoticeShown = false;
  *   status?: string,
  *   failReason?: string,
  *   running?: boolean,
+ *   busy?: boolean,
  *   pid?: number | string | null,
  * }} TerminalPanelTab
  *
@@ -30,6 +31,7 @@ let restartNoticeShown = false;
  *   setPanelHeight?: (heightPx: number | null) => unknown,
  *   checkpointAll?: () => Promise<unknown>,
  *   closeAll?: () => Promise<unknown>,
+ *   queryBusy?: () => Promise<Array<{ terminalId?: string, busy?: boolean }> | null>,
  * }} TerminalPanelClient
  *
  * @typedef {{ left?: number, top?: number, right?: number }} TerminalFullscreenBounds
@@ -132,6 +134,8 @@ export class TerminalPanel {
     this.resizeObserver = null;
     /** @type {(() => void) | null} */
     this.unsubscribeLocale = null;
+    /** @type {Set<() => void>} */
+    this._closeRiskListeners = new Set();
     if (subscribeLocale) {
       this.unsubscribeLocale = subscribeLocale(() => this.applyLocale());
     }
@@ -354,13 +358,65 @@ export class TerminalPanel {
   }
 
   getCloseRisk() {
-    const live = this.tabs.filter((tab) => tab.status === "running" || tab.status === "creating");
+    const busy = this.tabs.filter((tab) => tab.busy === true);
     return {
-      terminalTabs: live.map((tab) => ({
+      terminalTabs: busy.map((tab) => ({
         terminalId: tab.terminalId,
         label: tab.label,
       })),
     };
+  }
+
+  /**
+   * Replace cached busy flags from the host. Missing tabs are idle.
+   * @param {Array<{ terminalId?: string, busy?: boolean }> | null | undefined} entries
+   */
+  applyBusy(entries) {
+    const flags = new Map();
+    for (const entry of entries || []) {
+      if (entry && typeof entry.terminalId === "string")
+        flags.set(entry.terminalId, entry.busy === true);
+    }
+    let changed = false;
+    for (const tab of this.tabs) {
+      const next = flags.get(tab.terminalId) === true;
+      if (tab.busy !== next) {
+        tab.busy = next;
+        changed = true;
+      }
+    }
+    if (changed) this._emitCloseRisk();
+  }
+
+  /** Ask the host which terminals have a command in the foreground. Keeps the last answer on failure. */
+  async refreshCloseRisk() {
+    const query = this.client?.queryBusy;
+    if (typeof query !== "function") return;
+    try {
+      const tabs = await query();
+      if (Array.isArray(tabs)) this.applyBusy(tabs);
+    } catch {
+      // beforeunload and the next poll keep the last flags.
+    }
+  }
+
+  /**
+   * @param {() => void} listener
+   * @returns {() => void}
+   */
+  subscribeCloseRisk(listener) {
+    this._closeRiskListeners.add(listener);
+    return () => this._closeRiskListeners.delete(listener);
+  }
+
+  _emitCloseRisk() {
+    for (const listener of this._closeRiskListeners) {
+      try {
+        listener();
+      } catch {
+        // One listener cannot stop the tab list from updating.
+      }
+    }
   }
 
   /**
@@ -423,6 +479,7 @@ export class TerminalPanel {
     if (this.tabs.length === 0 && this.expanded && !this.docked) {
       this.collapse();
     }
+    this._emitCloseRisk();
   }
 
   /**
@@ -625,6 +682,7 @@ export class TerminalPanel {
     this._stopFullscreenBoundsTracking();
     this.unsubscribeLocale?.();
     this.unsubscribeLocale = null;
+    this._closeRiskListeners.clear();
     for (const btn of this.tabButtons.values()) btn.remove();
     for (const el of this.tabContainers.values()) el.remove();
     this.tabButtons.clear();

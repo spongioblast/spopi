@@ -23,6 +23,17 @@ export function forkMessage(detail) {
   });
 }
 
+/** Fork from the last user message, then send that text. Pi has no regenerate command. */
+/** @param {{ entryId?: string | null, text?: string, messageEl?: Element | null }} detail */
+export function retryMessage(detail) {
+  emit({
+    type: "message.retry",
+    entryId: detail.entryId ?? null,
+    text: detail.text ?? "",
+    messageEl: detail.messageEl ?? null,
+  });
+}
+
 /** @param {{ entryId?: string | null, text?: string, messageEl?: Element | null }} detail */
 export function editMessage(detail) {
   emit({

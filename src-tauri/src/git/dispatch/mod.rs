@@ -1,5 +1,5 @@
 // ABOUTME: Routes git WebSocket frames to the read, history, write, and remote handlers.
-// ABOUTME: It resolves the workspace and command name only; handlers own argument parsing.
+// ABOUTME: The command body runs on a blocking worker so git does not stall the async runtime.
 
 mod history;
 mod reads;
@@ -9,7 +9,6 @@ mod writes;
 use super::GitService;
 use crate::data::HostDataPlane;
 use crate::host::op_error::OpError;
-use crate::pi::launch::PiLaunchResolver;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use tokio::sync::broadcast;
@@ -23,7 +22,6 @@ struct GitRequest<'a> {
     request_id: &'a str,
     frame: &'a Value,
     root: PathBuf,
-    generation: u64,
 }
 
 impl GitRequest<'_> {
@@ -31,7 +29,6 @@ impl GitRequest<'_> {
         json!({
             "type": "git_command_ack",
             "requestId": self.request_id,
-            "workspaceGeneration": self.generation,
         })
     }
 }
@@ -40,10 +37,43 @@ fn command_failed(error: String) -> OpError {
     OpError::new("git_command_failed", error)
 }
 
+fn execute(request: GitRequest<'_>) -> DispatchResult {
+    if request.frame.get("type").and_then(Value::as_str) == Some("git_ai_commit_message") {
+        return reads::ai_commit_message(&request);
+    }
+    let command = request
+        .frame
+        .pointer("/command/type")
+        .and_then(Value::as_str)
+        .unwrap_or("status");
+    match command {
+        "status" => reads::status(&request),
+        "diff" => reads::diff(&request),
+        "file_at_head" => reads::file_at_head(&request),
+        "log" => history::log(&request),
+        "log_detail" => history::log_detail(&request),
+        "commit_diff" => history::commit_diff(&request),
+        "stage" | "unstage" | "discard" => writes::write_paths(&request, command),
+        "commit" => writes::commit(request),
+        "fetch" => remotes::fetch(&request),
+        "pull" => remotes::pull(&request),
+        "branches" => remotes::branches(&request),
+        "init" => remotes::init(&request),
+        "checkout" => remotes::checkout(&request),
+        "remotes" => remotes::list_remotes(&request),
+        "remote_add" | "remote_set_url" | "remote_remove" => {
+            remotes::edit_remote(&request, command)
+        }
+        // Push starts its own worker and returns immediately. A blocking
+        // worker has no Tokio context, so this arm is not used.
+        "push" => Err(command_failed("push must start on the async task".into())),
+        _ => Err(command_failed("unsupported Git command".into())),
+    }
+}
+
 pub(crate) async fn dispatch(
     service: &GitService,
     data: &HostDataPlane,
-    _launch: &PiLaunchResolver,
     events: &broadcast::Sender<(String, Value)>,
     client_id: &str,
     request_id: &str,
@@ -59,43 +89,41 @@ pub(crate) async fn dispatch(
             format!("Cannot resolve workspace: {error:?}"),
         )
     })?;
-    let request = GitRequest {
-        service,
-        events,
-        owner: client_id,
-        request_id,
-        frame,
-        root,
-        generation: 0,
-    };
-
-    if frame.get("type").and_then(Value::as_str) == Some("git_ai_commit_message") {
-        return reads::ai_commit_message(&request);
+    let service = service.clone();
+    let events = events.clone();
+    let owner = client_id.to_owned();
+    let request_id = request_id.to_owned();
+    let frame = frame.clone();
+    // Push already returns at once and runs git on its own blocking worker.
+    // That spawn needs this task's runtime.
+    let push = frame.get("type").and_then(Value::as_str) != Some("git_ai_commit_message")
+        && frame.pointer("/command/type").and_then(Value::as_str) == Some("push");
+    if push {
+        return remotes::push(GitRequest {
+            service: &service,
+            events: &events,
+            owner: &owner,
+            request_id: &request_id,
+            frame: &frame,
+            root,
+        });
     }
-
-    let command = frame
-        .pointer("/command/type")
-        .and_then(Value::as_str)
-        .unwrap_or("status");
-    match command {
-        "status" => reads::status(&request),
-        "diff" => reads::diff(&request),
-        "file_at_head" => reads::file_at_head(&request),
-        "log" => history::log(&request),
-        "log_detail" => history::log_detail(&request),
-        "commit_diff" => history::commit_diff(&request),
-        "stage" | "unstage" | "discard" => writes::write_paths(&request, command),
-        "commit" => writes::commit(request),
-        "push" => remotes::push(request),
-        "fetch" => remotes::fetch(&request),
-        "pull" => remotes::pull(&request),
-        "branches" => remotes::branches(&request),
-        "init" => remotes::init(&request),
-        "checkout" => remotes::checkout(&request),
-        "remotes" => remotes::list_remotes(&request),
-        "remote_add" | "remote_set_url" | "remote_remove" => {
-            remotes::edit_remote(&request, command)
+    match tokio::task::spawn_blocking(move || {
+        execute(GitRequest {
+            service: &service,
+            events: &events,
+            owner: &owner,
+            request_id: &request_id,
+            frame: &frame,
+            root,
+        })
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            log::error!("[spopi-host] git dispatch worker failed: {error}");
+            Err(command_failed("git command failed".into()))
         }
-        _ => Err(command_failed("unsupported Git command".into())),
     }
 }

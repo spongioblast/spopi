@@ -9,6 +9,7 @@ import {
   assistantTurnMeta,
   userTurnActions,
 } from "../chat/turn-meta.js";
+import { armSteer } from "../composer/mount-composer.js";
 import {
   createDockHost,
   dockStatusElement,
@@ -35,7 +36,6 @@ import { mountHeaderChrome, paintHeaderMetrics } from "./header-chrome.js";
 import { applyLayoutVars, normalizeLayout } from "./layout-prefs.js";
 import { applyShellLayout } from "./shell-layout.js";
 import { registerSpopiCommands } from "./spopi-commands.js";
-import { registerProblemsLanguageStatus } from "./status-footer.js";
 import { connectEditorSelection, mountWorkbenchComposer } from "./workbench-composer.js";
 import { asClickable, asStatusButton, asSteerInput } from "./workbench-element-guards.js";
 import { createWorkbenchPackages } from "./workbench-packages.js";
@@ -240,9 +240,6 @@ export function createSpopiWorkbench({
     empty.textContent = t("dock.noProblems");
     root.appendChild(empty);
   };
-  registerProblemsLanguageStatus((text) => {
-    problems?.setLanguageStatus(text);
-  });
   onVerifyFindings((report) => problems?.setCheckReport(report));
   paintProblemsEmpty();
   const metricsOverlay = new MetricsOverlay({
@@ -300,11 +297,8 @@ export function createSpopiWorkbench({
   const live = mountLiveStrip(chrome?.inputArea ?? null, {
     t,
     onSteer: () => {
-      const input = asSteerInput(composerRefs.messageInput);
-      if (input) {
-        input.placeholder = t("chat.steerPlaceholder") || "Steer the running turn...";
-        input.focus();
-      }
+      armSteer();
+      asSteerInput(composerRefs.messageInput)?.focus();
     },
     onStop: () => asClickable(composerRefs.abortBtn)?.click(),
   });
@@ -444,13 +438,6 @@ export function createSpopiWorkbench({
     refreshPackageHealth,
     refreshHistory,
     /**
-     * @param {unknown} name
-     * @param {unknown} result
-     */
-    noteLensResult(name, result) {
-      problems?.noteResult(name, result);
-    },
-    /**
      * @param {HTMLElement | null | undefined} messageEl
      * @param {Parameters<typeof appendAssistantTurnMeta>[1]} snapshot
      */
@@ -462,7 +449,7 @@ export function createSpopiWorkbench({
      * @param {(command?: string) => void} [onAction]
      */
     noteUserTurnActions(messageEl, onAction) {
-      appendUserTurnActions(messageEl, onAction);
+      appendUserTurnActions(messageEl, onAction, t);
     },
     /**
      * @param {DockStatusMetrics | DockStatusSnapshot | null | undefined} snapshot

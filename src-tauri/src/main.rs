@@ -2,6 +2,7 @@
 // ABOUTME: Tauri commands and workspace windows live in sibling modules.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod close_guard;
 mod commands;
 mod data;
 mod dependencies;
@@ -15,6 +16,10 @@ mod platform;
 mod terminal;
 mod workspace_windows;
 
+use close_guard::{
+    ack_close_request, cancel_close_request, close_window_confirmed, confirm_other_windows_close,
+    set_close_risk,
+};
 use commands::{
     locate_workspace, open_folder_as_workspace, open_new_session_in_workspace,
     open_session_in_project, retry_startup, show_task_completion_notification,
@@ -225,7 +230,7 @@ fn list_session_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn extract_session_cwd(session_path: &Path) -> Option<String> {
+fn session_header_field(session_path: &Path, field: &str) -> Option<String> {
     let file = File::open(session_path).ok()?;
     let reader = BufReader::new(file);
     for line in reader.lines().take(200).flatten() {
@@ -239,13 +244,21 @@ fn extract_session_cwd(session_path: &Path) -> Option<String> {
         if value.get("type").and_then(Value::as_str) != Some("session") {
             continue;
         }
-        let cwd = value.get("cwd").and_then(Value::as_str)?.trim();
-        if cwd.is_empty() {
+        let text = value.get(field).and_then(Value::as_str)?.trim();
+        if text.is_empty() {
             return None;
         }
-        return Some(cwd.to_string());
+        return Some(text.to_string());
     }
     None
+}
+
+fn extract_session_cwd(session_path: &Path) -> Option<String> {
+    session_header_field(session_path, "cwd")
+}
+
+fn extract_session_id(session_path: &Path) -> Option<String> {
+    session_header_field(session_path, "id")
 }
 
 fn choose_latest_existing_boot_target(
@@ -360,18 +373,28 @@ fn same_path(stored: &str, cwd: &str) -> bool {
     normalize(stored) == normalize(cwd)
 }
 
-/// The latest session's folder when it still exists; otherwise `no_project()`
-/// picks a folder for a chat that has no project yet.
-fn select_fresh_startup_target(
+/// A session to reopen at startup: its id from the file header, and the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResumeSession {
+    id: String,
+    path: String,
+}
+
+/// The latest session, reopened in its folder when the folder still exists and
+/// the file names its id. A folder without a readable id starts a fresh chat
+/// there; no usable folder lets `no_project()` pick one for a fresh chat.
+fn select_startup_target(
     latest_session: Option<(String, String)>,
+    session_id_of: impl FnOnce(&Path) -> Option<String>,
     no_project: impl FnOnce() -> String,
-) -> (String, Option<String>) {
-    let cwd = latest_session
-        .and_then(|(session_cwd, _session_path)| {
-            Path::new(&session_cwd).is_dir().then_some(session_cwd)
-        })
-        .unwrap_or_else(no_project);
-    (cwd, None)
+) -> (String, Option<ResumeSession>) {
+    match latest_session {
+        Some((cwd, path)) if Path::new(&cwd).is_dir() => {
+            let resume = session_id_of(Path::new(&path)).map(|id| ResumeSession { id, path });
+            (cwd, resume)
+        }
+        _ => (no_project(), None),
+    }
 }
 
 /// A dated folder under the projects folder. When the chosen folder cannot be
@@ -486,20 +509,28 @@ fn setup_native_runtime(app: &AppHandle, static_dir: PathBuf) -> Result<(), Stri
             .ok()
             .and_then(|store| find_latest_session_boot_target(&store, &agent))
     });
-    let (cwd, session_path) =
-        select_fresh_startup_target(boot_target, || no_project_cwd(&metadata));
+    let (cwd, resume) = select_startup_target(boot_target, extract_session_id, || {
+        no_project_cwd(&metadata)
+    });
     let workspace_id = metadata
         .lock()
         .map_err(|_| "SPOPI metadata store is unavailable".to_string())?
         .workspace_id_for_path(Path::new(&cwd))?;
-    let session_id = format!("temporary-{}", uuid::Uuid::new_v4().simple());
+    let session_id = match &resume {
+        Some(session) => {
+            log::info!("[spopi-host] resuming last session {}", session.path);
+            session.id.clone()
+        }
+        None => format!("temporary-{}", uuid::Uuid::new_v4().simple()),
+    };
     let target = RuntimeTarget::new(
         workspace_id,
         session_id,
         format!("instance-{}", uuid::Uuid::new_v4().simple()),
     );
     let launch_resolver = PiLaunchResolver::new(static_dir.clone());
-    let launch = launch_resolver.native_launch_spec(&cwd, session_path.as_deref())?;
+    let launch = launch_resolver
+        .native_launch_spec(&cwd, resume.as_ref().map(|session| session.path.as_str()))?;
     let runtimes = PiRuntime::new(256);
     let host = tauri::async_runtime::block_on(async {
         let host = HostServer::start_with_workspaces(
@@ -586,7 +617,12 @@ fn main() {
             open_new_session_in_workspace,
             open_session_in_project,
             show_task_completion_notification,
-            retry_startup
+            retry_startup,
+            set_close_risk,
+            ack_close_request,
+            cancel_close_request,
+            close_window_confirmed,
+            confirm_other_windows_close
         ])
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -596,6 +632,7 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
+            app.manage(close_guard::CloseGuardState::new());
             let handle = app.handle().clone();
             let static_dir = find_static_dir(&handle);
             if let Err(error) = setup_native_runtime(&handle, static_dir) {
@@ -616,8 +653,14 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                close_guard::forget_window(window);
+            }
             let label = window.label();
             match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    close_guard::on_close_requested(window, api);
+                }
                 tauri::WindowEvent::Focused(true) if label.starts_with("native-workspace-") => {
                     let workspace_id = window
                         .try_state::<workspace_windows::WindowWorkspaceState>()
@@ -667,6 +710,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle: &tauri::AppHandle, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
+                close_guard::on_exit_requested(app_handle, api, *code);
+            }
             if let tauri::RunEvent::Ready = event {
                 install_termination_handlers(app_handle.clone());
             }
@@ -707,6 +753,7 @@ fn install_termination_handlers(app_handle: tauri::AppHandle) {
                 manager.stop_all();
             }
             pi::child_supervision::clear_registry();
+            close_guard::allow_forced_exit(&app_handle);
             app_handle.exit(0);
         });
     }

@@ -2,7 +2,6 @@
 // ABOUTME: The command runs in bash (Git Bash on Windows) like Pi's bash tool; tabs, PTYs, and exits stay with the manager.
 
 use std::collections::VecDeque;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,8 +20,6 @@ use crate::terminal::registry::{TerminalKey, TerminalStatus, WORKSPACE_TAB_QUOTA
 pub const AGENT_TAIL_BYTES: usize = 512 * 1024;
 const LABEL_PREFIX: &str = "Pi: ";
 const MAX_LABEL_CHARS: usize = 32;
-const CURSOR_QUERY: &[u8] = b"\x1b[6n";
-const CURSOR_AT_TOP_LEFT: &[u8] = b"\x1b[1;1R";
 
 pub(in crate::terminal) struct AgentRun {
     pub(in crate::terminal) key: TerminalKey,
@@ -33,7 +30,6 @@ pub(in crate::terminal) struct AgentRun {
     tail: VecDeque<u8>,
     tail_dropped: bool,
     stopped: bool,
-    cursor_answered: bool,
 }
 
 impl AgentRun {
@@ -222,7 +218,6 @@ impl TerminalManager {
                 tail: VecDeque::new(),
                 tail_dropped: false,
                 stopped: false,
-                cursor_answered: false,
             },
         );
         self.attach_spawned(
@@ -252,39 +247,21 @@ impl TerminalManager {
         })
     }
 
-    /// ConPTY asks for the cursor position before it runs the command and waits for the answer.
-    /// A window answers it from xterm, but Pi's command must start while no window shows the tab;
-    /// xterm does not answer queries it replays, so the window never answers twice.
+    /// Keep the tail Pi reads. The PTY reader answers ConPTY's startup cursor query.
     pub(in crate::terminal) fn record_agent_output(
         &self,
         terminal_id: &str,
         generation: u64,
         chunk: &[u8],
     ) {
-        let answer = {
-            let mut runs = recover_lock(&self.inner.agent_runs);
-            let Some(run) = runs
-                .get_mut(terminal_id)
-                .filter(|run| run.generation == generation)
-            else {
-                return;
-            };
-            run.push(chunk);
-            let asked = !run.cursor_answered && chunk.windows(4).any(|w| w == CURSOR_QUERY);
-            run.cursor_answered |= asked;
-            asked
-        };
-        if !answer {
-            return;
-        }
-        let mut live = recover_lock(&self.inner.live);
-        if let Some(terminal) = live
+        let mut runs = recover_lock(&self.inner.agent_runs);
+        let Some(run) = runs
             .get_mut(terminal_id)
-            .filter(|terminal| terminal.generation == generation)
-        {
-            let _ = terminal.writer.write_all(CURSOR_AT_TOP_LEFT);
-            let _ = terminal.writer.flush();
-        }
+            .filter(|run| run.generation == generation)
+        else {
+            return;
+        };
+        run.push(chunk);
     }
 
     pub(in crate::terminal) fn end_agent_run(&self, terminal_id: &str, generation: u64) {

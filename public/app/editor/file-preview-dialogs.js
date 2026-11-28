@@ -1,5 +1,5 @@
 // ABOUTME: Shows the file preview's modal choices: unsaved changes and a file changed on disk.
-// ABOUTME: Resolves with the chosen action; acting on it is the save module's job.
+// ABOUTME: Also the close guard's "stop this command?" question. Resolves with the action.
 
 import { t } from "../i18n/i18n.js";
 import { trapModal } from "../ui/dialog.js";
@@ -12,18 +12,37 @@ import { trapModal } from "../ui/dialog.js";
 /**
  * @param {DialogHost} host
  * @param {FilePreviewTab[]} tabs
+ * @param {{ message?: string }} [options]
  */
-export function showDirtyDialog(host, tabs) {
+export function showDirtyDialog(host, tabs, options = {}) {
   const message =
-    tabs.length === 1
+    options.message ??
+    (tabs.length === 1
       ? t("files.unsaved.description")
-      : t("files.unsaved.descriptionMultiple", { count: tabs.length });
+      : t("files.unsaved.descriptionMultiple", { count: tabs.length }));
   return showChoiceDialog(host, {
     title: t("files.unsaved.title"),
     message,
     choices: [
       { action: "save", label: t("files.unsaved.save"), primary: true },
       { action: "discard", label: t("files.unsaved.discard") },
+      { action: "cancel", label: t("files.unsaved.cancel") },
+    ],
+    cancelAction: "cancel",
+  });
+}
+
+/**
+ * A command is running and no file is dirty. Close anyway stops it.
+ * @param {DialogHost} host
+ * @param {{ title: string, message: string }} options
+ */
+export function showStopCommandDialog(host, { title, message }) {
+  return showChoiceDialog(host, {
+    title,
+    message,
+    choices: [
+      { action: "close", label: t("shell.closeAnyway"), danger: true },
       { action: "cancel", label: t("files.unsaved.cancel") },
     ],
     cancelAction: "cancel",
@@ -57,7 +76,7 @@ export function showConflictDialog(host, tab) {
  * @param {{
  *   title: string,
  *   message: string,
- *   choices: Array<{ action: string, label: string, primary?: boolean }>,
+ *   choices: Array<{ action: string, label: string, primary?: boolean, danger?: boolean }>,
  *   cancelAction: string,
  * }} options
  * @returns {Promise<string>}
@@ -97,16 +116,22 @@ function showChoiceDialog(host, { title, message, choices, cancelAction }) {
     for (const choice of choices) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `file-preview-dialog-button${choice.primary ? " primary" : ""}`;
+      button.className = "file-preview-dialog-button";
+      if (choice.primary) button.classList.add("primary");
+      if (choice.danger) button.classList.add("danger");
+      button.dataset.choice = choice.action;
       button.textContent = choice.label;
       button.addEventListener("click", () => finish(choice.action));
       actions.appendChild(button);
     }
 
     host.activeDialogCancel = () => finish(cancelAction);
-    const primary = actions.querySelector(".primary");
-    if (primary && "focus" in primary && typeof primary.focus === "function") {
-      primary.focus();
+    const preferred =
+      actions.querySelector(".primary") ||
+      actions.querySelector("[data-choice='cancel']") ||
+      actions.querySelector("button");
+    if (preferred && "focus" in preferred && typeof preferred.focus === "function") {
+      preferred.focus();
     }
   });
 }

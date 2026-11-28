@@ -5,9 +5,18 @@ export type PackageHealthState = "loaded" | "failed" | "registered-nothing";
 
 export type PackageHealthInput = {
   packages?: Array<{ source?: string; name?: string }>;
-  commands?: Array<{ name?: string; sourceInfo?: { source?: string; path?: string } }>;
+  commands?: Array<{
+    name?: string;
+    description?: string;
+    sourceInfo?: { source?: string; path?: string };
+  }>;
   tools?: Array<{ name?: string; sourceInfo?: { source?: string; path?: string } }>;
   errors?: Array<{ error?: string; extensionPath?: string; packageName?: string }>;
+};
+
+export type PackageCommand = {
+  name: string;
+  description: string;
 };
 
 export type PackageHealthRow = {
@@ -15,6 +24,7 @@ export type PackageHealthRow = {
   state: PackageHealthState;
   error: string;
   count: number;
+  commands: PackageCommand[];
 };
 
 export function packageNameFromSource(source: string): string {
@@ -38,6 +48,25 @@ export function pathOwnsPackage(filePath: string, name: string): boolean {
 
 function sourceOwnsPackage(source: string, name: string): boolean {
   return packageNameFromSource(source) === name;
+}
+
+function packageCommands(
+  commands: NonNullable<PackageHealthInput["commands"]>,
+  name: string,
+): PackageCommand[] {
+  const seen = new Set<string>();
+  const out: PackageCommand[] = [];
+  for (const command of commands) {
+    if (!ownedBy(command, name)) continue;
+    const commandName = String(command.name || "").trim();
+    if (!commandName || seen.has(commandName)) continue;
+    seen.add(commandName);
+    out.push({
+      name: commandName,
+      description: String(command.description || "").trim(),
+    });
+  }
+  return out;
 }
 
 function ownedBy(item: { sourceInfo?: { source?: string; path?: string } }, name: string): boolean {
@@ -69,6 +98,12 @@ export function classifyPackageHealth(input: PackageHealthInput = {}): PackageHe
       : count > 0
         ? "loaded"
         : "registered-nothing";
-    return { name, state, error: failure?.error || "", count };
+    return {
+      name,
+      state,
+      error: failure?.error || "",
+      count,
+      commands: packageCommands(commands, name),
+    };
   });
 }

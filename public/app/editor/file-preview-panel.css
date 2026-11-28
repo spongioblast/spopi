@@ -355,6 +355,12 @@ body.file-preview-resizing {
   color: var(--on-accent);
 }
 
+.file-preview-dialog-button.danger {
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+  color: var(--error);
+}
+
 .file-preview-content {
   flex: 1;
   overflow: hidden;
@@ -371,6 +377,28 @@ body.file-preview-resizing {
 
 .file-preview-error {
   color: var(--accent-danger);
+}
+
+.file-preview-content:has(> .file-preview-notice) {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-preview-notice {
+  flex: 0 0 auto;
+  margin: var(--space-2) var(--space-2) 0;
+  padding: var(--space-1) var(--space-1-5);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--bg-glass);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.file-preview-content:has(> .file-preview-notice) > :not(.file-preview-notice) {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 .file-code-editor {
@@ -501,81 +529,4 @@ body:not([data-layout="wide"]) .file-preview-resizer {
 
 body:not([data-layout="wide"]) .file-preview-tab-close {
   opacity: 1;
-}
-
-/* ── Git diff view ─────────────────────────────────────────────────── */
-
-.file-diff-view {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  overflow: auto;
-}
-
-.file-diff-empty {
-  padding: var(--space-3) var(--space-4);
-  font-size: var(--font-size-sm);
-}
-
-.file-diff-collapse {
-  padding: var(--space-0-5) var(--space-4);
-  background: var(--bg-panel);
-  /* design-token-ignore: diff collapse uses a fallback monospace micro size */
-  font-size: var(--font-size-xs);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
-}
-
-.file-diff-line {
-  display: flex;
-  min-width: 100%;
-  line-height: var(--line-height-code);
-  font-size: var(--font-size-md);
-  font-family: var(--font-mono);
-  border-left: 3px solid transparent;
-}
-
-.file-diff-line--added {
-  background: color-mix(in srgb, var(--success) 10%, transparent);
-  border-left-color: var(--success);
-}
-
-.file-diff-line--removed {
-  background: color-mix(in srgb, var(--error) 12%, transparent);
-  border-left-color: var(--error);
-}
-
-.file-diff-gutter {
-  min-width: 44px;
-  padding: 0 var(--space-2);
-  text-align: right;
-  background: var(--bg-panel);
-  border-right: 1px solid var(--border);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.file-diff-sign {
-  width: 20px;
-  padding: 0 var(--space-1);
-  flex-shrink: 0;
-  font-weight: var(--font-weight-semibold);
-  user-select: none;
-}
-
-.file-diff-line--added .file-diff-sign {
-  color: var(--success);
-}
-.file-diff-line--removed .file-diff-sign {
-  color: var(--error);
-}
-
-.file-diff-content {
-  padding: 0 var(--space-2) 0 0;
-  white-space: pre;
-  color: var(--text-primary);
-  flex-shrink: 0;
 }

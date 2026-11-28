@@ -45,6 +45,15 @@ export function piFullOutputPath(details: unknown): string | null {
   }
 }
 
+/** Why Pi could not save a truncated shell result, or null when that reason is absent. */
+export function piFullOutputError(details: unknown): string | null {
+  if (!details || typeof details !== "object") return null;
+  const value = (details as { fullOutputError?: unknown }).fullOutputError;
+  if (typeof value !== "string") return null;
+  const reason = value.trim();
+  return reason || null;
+}
+
 /** Writes `text`, or copies `sourceFile` when given. Throws when the project is not writable. */
 export function saveOutput(input: {
   cwd: string;

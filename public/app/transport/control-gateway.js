@@ -59,6 +59,14 @@ import { createRequestIds } from "./request-id.js";
  *   moved?: number,
  *   ok?: boolean,
  *   lines?: string[],
+ *   content?: string,
+ *   missing?: boolean,
+ *   installed?: boolean,
+ *   enabled?: boolean,
+ *   extensionId?: string,
+ *   browsers?: unknown[],
+ *   snap?: boolean,
+ *   test?: { ok?: boolean, detail?: string } | null,
  *   list?: unknown,
  *   identity?: GitIdentityReport,
  * }} HostFrame
@@ -83,12 +91,16 @@ export class HostControlGateway {
   #ids = createRequestIds("host");
   /** @type {Map<string | undefined, HostControlPending>} */
   #pending = new Map();
+  /** @type {(() => Promise<void>) | null} */
+  #ready = null;
 
   /**
    * @param {HostControlAdapter} adapter
+   * @param {{ ready?: () => Promise<void> }} [options]
    */
-  constructor(adapter) {
+  constructor(adapter, { ready } = {}) {
     this.#adapter = adapter;
+    this.#ready = typeof ready === "function" ? ready : null;
     adapter.setReceiver((frame) => this.#receive(frame));
     adapter.setConnectionListener?.((connected) => {
       if (!connected) this.#disconnect();
@@ -98,9 +110,23 @@ export class HostControlGateway {
   /**
    * @param {string} operation
    * @param {Record<string, unknown>} [parameters]
+   * @param {string} [requestId]
    * @returns {Promise<HostFrame>}
    */
   request(operation, parameters = {}, requestId = this.#ids()) {
+    if (this.#ready) {
+      return this.#ready().then(() => this.#dispatch(operation, parameters, requestId));
+    }
+    return this.#dispatch(operation, parameters, requestId);
+  }
+
+  /**
+   * @param {string} operation
+   * @param {Record<string, unknown>} parameters
+   * @param {string} requestId
+   * @returns {Promise<HostFrame>}
+   */
+  #dispatch(operation, parameters, requestId) {
     const generation = this.#generation;
     /** @type {Promise<HostFrame>} */
     return new Promise((resolve, reject) => {
@@ -477,7 +503,7 @@ export class HostControlGateway {
   }
 
   /**
-   * @param {"browser" | "node" | "surf"} kind
+   * @param {"browser" | "node"} kind
    */
   async startDependencyInstall(kind) {
     const frame = await this.request("start_dependency_install", { kind });
@@ -485,7 +511,7 @@ export class HostControlGateway {
   }
 
   /**
-   * @param {"browser" | "node" | "surf"} kind
+   * @param {"browser" | "node"} kind
    */
   async dependencyInstallStatus(kind) {
     const frame = await this.request("dependency_install_status", { kind });
@@ -493,11 +519,50 @@ export class HostControlGateway {
   }
 
   /**
-   * @param {"browser" | "node" | "surf"} kind
+   * @param {"browser" | "node"} kind
    */
   async cancelDependencyInstall(kind) {
     const frame = await this.request("cancel_dependency_install", { kind });
     return Boolean(frame?.cancelled);
+  }
+
+  /**
+   * @param {{ test?: boolean }} [options]
+   */
+  async surfStatus({ test = false } = {}) {
+    const frame = await this.request("surf_status", { test });
+    return {
+      installed: Boolean(frame?.installed),
+      enabled: Boolean(frame?.enabled),
+      extensionId: typeof frame?.extensionId === "string" ? frame.extensionId : "",
+      browsers: Array.isArray(frame?.browsers) ? frame.browsers : [],
+      snap: Boolean(frame?.snap),
+      test:
+        frame?.test && typeof frame.test === "object"
+          ? /** @type {{ ok?: boolean, detail?: string }} */ (frame.test)
+          : null,
+    };
+  }
+
+  /**
+   * @param {string} name
+   */
+  async readPackageConfig(name) {
+    const frame = await this.request("read_package_config", { name });
+    return {
+      content: frame?.content == null ? "" : String(frame.content),
+      path: frame?.path == null ? "" : String(frame.path),
+      missing: Boolean(frame?.missing),
+    };
+  }
+
+  /**
+   * @param {string} name
+   * @param {string} content
+   */
+  async writePackageConfig(name, content) {
+    await this.request("write_package_config", { name, content });
+    return true;
   }
 
   async surfExtensionPath() {

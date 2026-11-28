@@ -88,6 +88,159 @@ function setStreamingRawText(element, text) {
 }
 
 /**
+ * One pending paint per streaming message. `preCount` is how many `pre` blocks
+ * the last paint ran `enhanceCodeBlocks` for; -1 means it has not painted yet.
+ * @typedef {{
+ *   content: string | MessageContentBlock[],
+ *   timer: ReturnType<typeof setTimeout> | null,
+ *   paintedAt: number,
+ *   preCount: number,
+ *   dirty: boolean,
+ *   scroll: (() => void) | null,
+ * }} StreamingPaint
+ */
+
+/** Markdown for a growing reply is parsed at most this often. The turn end always parses. */
+const STREAM_PARSE_MS = 100;
+
+/** @type {WeakMap<HTMLElement, StreamingPaint>} */
+const streamingPaints = new WeakMap();
+/** @type {Set<HTMLElement>} */
+const streamingPaintElements = new Set();
+
+/**
+ * @param {HTMLElement} element
+ */
+function dropStreamingPaint(element) {
+  const slot = streamingPaints.get(element);
+  if (slot?.timer != null) clearTimeout(slot.timer);
+  streamingPaints.delete(element);
+  streamingPaintElements.delete(element);
+}
+
+/**
+ * Today's streaming body, for the latest stored text. A detached element is
+ * dropped without parsing markdown or touching its old markup.
+ * @param {HTMLElement} element
+ * @param {StreamingPaint} slot
+ */
+function paintStreamingNow(element, slot) {
+  if (!slot.dirty) return;
+  if (!element.parentNode) {
+    slot.dirty = false;
+    dropStreamingPaint(element);
+    return;
+  }
+  const contentDiv = element.querySelector(".message-content");
+  if (!(contentDiv instanceof HTMLElement)) {
+    slot.dirty = false;
+    return;
+  }
+  const { text, thinking } = splitStreamingContent(slot.content);
+  if (thinking) updateStreamingThinkingBlock(element, thinking);
+  // Only overwrite the accumulated raw text when the update actually contains
+  // text content. If the final message_end event carries only tool_use blocks
+  // (no text), keep the text that streamed in earlier so finalize can re-render it.
+  if (text) setStreamingRawText(element, text);
+  const thinkingBlock = contentDiv.querySelector(".streaming-thinking");
+  const rendered = renderStreamingMarkdown(text);
+  if (thinkingBlock) {
+    const existingText = contentDiv.querySelector(".streaming-text");
+    /** @type {HTMLElement} */
+    let textNode;
+    if (existingText instanceof HTMLElement) {
+      textNode = existingText;
+    } else {
+      textNode = document.createElement("div");
+      textNode.className = "streaming-text";
+      contentDiv.appendChild(textNode);
+    }
+    replaceMarkup(textNode, text ? rendered : textNode.innerHTML);
+  } else if (text) {
+    replaceMarkup(contentDiv, rendered);
+  }
+  // Hide the blinking caret while the content area is empty (the step is still thinking
+  // and its thinking streams into the work row, not here).
+  contentDiv.classList.toggle("streaming-empty", (contentDiv.textContent || "").trim() === "");
+  const pres = contentDiv.querySelectorAll("pre").length;
+  if (pres !== slot.preCount) {
+    enhanceCodeBlocks(contentDiv);
+    slot.preCount = pres;
+  }
+  slot.dirty = false;
+  slot.scroll?.();
+}
+
+/**
+ * @param {HTMLElement} element
+ * @param {string | MessageContentBlock[]} content
+ * @param {() => void} scroll
+ */
+function scheduleStreamingPaint(element, content, scroll) {
+  if (!(element.querySelector(".message-content") instanceof HTMLElement)) return;
+  // Raw text is the source finalize reads. It has to be stored now: the frame
+  // may be overwritten by a later tool-only update before it runs.
+  const { text } = splitStreamingContent(content);
+  if (text) setStreamingRawText(element, text);
+  let slot = streamingPaints.get(element);
+  if (!slot) {
+    slot = { content, timer: null, paintedAt: 0, preCount: -1, dirty: false, scroll };
+    streamingPaints.set(element, slot);
+    streamingPaintElements.add(element);
+  }
+  slot.content = content;
+  slot.scroll = scroll;
+  slot.dirty = true;
+  if (slot.timer != null) return;
+  const elapsed = slot.paintedAt ? Date.now() - slot.paintedAt : STREAM_PARSE_MS;
+  const delay = Math.max(0, STREAM_PARSE_MS - elapsed);
+  slot.timer = setTimeout(() => {
+    const current = streamingPaints.get(element);
+    if (!current) return;
+    current.timer = null;
+    current.paintedAt = Date.now();
+    paintStreamingNow(element, current);
+  }, delay);
+}
+
+/**
+ * Paint the latest streaming text now. A cancelled frame, or an element that
+ * has left its parent, does no markdown work.
+ * @param {HTMLElement} element
+ */
+function paintPendingStream(element) {
+  const slot = streamingPaints.get(element);
+  if (!slot) return;
+  if (slot.timer != null) {
+    clearTimeout(slot.timer);
+    slot.timer = null;
+  }
+  slot.paintedAt = Date.now();
+  paintStreamingNow(element, slot);
+}
+
+/**
+ * @param {HTMLElement} element
+ */
+export function flushStreamingMessage(element) {
+  if (!(element instanceof HTMLElement)) return;
+  paintPendingStream(element);
+}
+
+/**
+ * Commit pending paints, then forget them. History rebuilds call this before
+ * they throw the live nodes away.
+ * @param {HTMLElement} container
+ */
+function flushStreamingIn(container) {
+  for (const element of [...streamingPaintElements]) {
+    if (!container.contains(element)) continue;
+    paintPendingStream(element);
+    dropStreamingPaint(element);
+  }
+}
+
+/**
  * @param {string} tagName
  * @param {string} text
  * @param {string} [className]
@@ -97,6 +250,41 @@ function textElement(tagName, text, className = "") {
   if (className) element.className = className;
   element.textContent = text;
   return element;
+}
+
+/**
+ * While a work row is still streaming, a prompt that just landed under it is the
+ * last child. Notes, errors, and the review card stay with that row (after its
+ * answer). A finished row leaves the note at the end, which is where history puts it.
+ * @param {HTMLElement} container
+ * @param {Node} node
+ */
+export function appendAfterNewestRow(container, node) {
+  const newest = [...container.children]
+    .reverse()
+    .find(
+      (child) => child instanceof HTMLElement && child.classList.contains("process-details-group"),
+    );
+  const last = container.lastElementChild;
+  const promptIsLast =
+    newest instanceof HTMLElement &&
+    newest.classList.contains("streaming") &&
+    last instanceof HTMLElement &&
+    last !== newest &&
+    last.classList.contains("message") &&
+    last.classList.contains("user");
+  if (!promptIsLast || !(newest instanceof HTMLElement)) {
+    container.appendChild(node);
+    return;
+  }
+  /** @type {Element} */
+  let anchor = newest;
+  let next = anchor.nextElementSibling;
+  while (next && next !== last) {
+    anchor = next;
+    next = next.nextElementSibling;
+  }
+  anchor.after(node);
 }
 
 export class MessageRenderer {
@@ -142,6 +330,10 @@ export class MessageRenderer {
 
   clear() {
     if (!this.container) return;
+    // Snapshot hydrate and a session switch rebuild the list from here. Flush
+    // first so a reader of the live node sees the latest tokens, then drop the
+    // frame so it cannot paint into the replacement list.
+    flushStreamingIn(this.container);
     this.container.replaceChildren();
     chatFollow(this.container).force();
   }
@@ -382,44 +574,24 @@ export class MessageRenderer {
   }
 
   /**
+   * Store the latest text and parse markdown at most every 100 ms.
+   * Several updates inside that window parse once. The turn end always parses.
    * @param {HTMLElement} messageElement
    * @param {string | MessageContentBlock[]} content
    */
   updateStreamingMessage(messageElement, content) {
-    const contentDiv = messageElement.querySelector(".message-content");
-    if (!(contentDiv instanceof HTMLElement)) return;
+    if (!(messageElement instanceof HTMLElement)) return;
+    scheduleStreamingPaint(messageElement, content, () => this.scrollToBottom());
+  }
 
-    const { text, thinking } = this.splitStreamingContent(content);
-
-    if (thinking) this.updateStreamingThinking(messageElement, thinking);
-
-    // Only overwrite the accumulated raw text when the update actually contains
-    // text content. If the final message_end event carries only tool_use blocks
-    // (no text), we must keep the text that streamed in earlier so that
-    // finalizeStreamingMessage can re-render it correctly.
-    if (text) setStreamingRawText(messageElement, text);
-    const thinkingBlock = contentDiv.querySelector(".streaming-thinking");
-    const rendered = renderStreamingMarkdown(text);
-    if (thinkingBlock) {
-      const existingText = contentDiv.querySelector(".streaming-text");
-      /** @type {HTMLElement} */
-      let textNode;
-      if (existingText instanceof HTMLElement) {
-        textNode = existingText;
-      } else {
-        textNode = document.createElement("div");
-        textNode.className = "streaming-text";
-        contentDiv.appendChild(textNode);
-      }
-      replaceMarkup(textNode, text ? rendered : textNode.innerHTML);
-    } else if (text) {
-      replaceMarkup(contentDiv, rendered);
-    }
-    // Hide the blinking caret while the content area is empty (the step is still thinking
-    // and its thinking streams into the work row, not here).
-    contentDiv.classList.toggle("streaming-empty", (contentDiv.textContent || "").trim() === "");
-    enhanceCodeBlocks(contentDiv);
-    this.scrollToBottom();
+  /**
+   * Paint now. Call this before any read of the streaming node's text
+   * (message end, abort, error, switch, snapshot).
+   * @param {HTMLElement} messageElement
+   */
+  flushStreamingMessage(messageElement) {
+    if (!(messageElement instanceof HTMLElement)) return;
+    paintPendingStream(messageElement);
   }
 
   /**
@@ -436,6 +608,10 @@ export class MessageRenderer {
    * @param {number | null} [durationMs]
    */
   finalizeStreamingMessage(messageElement, usage = null, thinking = "", durationMs = null) {
+    if (messageElement instanceof HTMLElement) {
+      this.flushStreamingMessage(messageElement);
+      dropStreamingPaint(messageElement);
+    }
     const contentDiv = messageElement.querySelector(".message-content");
     const hosted = releaseThinkingBlock(messageElement);
     const thinkingElsewhere = Boolean(hosted && !messageElement.contains(hosted));
@@ -518,7 +694,7 @@ export class MessageRenderer {
     const div = document.createElement("div");
     div.className = "system-message";
     div.textContent = text;
-    this.container.appendChild(div);
+    appendAfterNewestRow(this.container, div);
     this.scrollToBottom();
   }
 
@@ -530,7 +706,7 @@ export class MessageRenderer {
     const div = document.createElement("div");
     div.className = "error-message";
     div.textContent = `⚠️ ${errorMessage}`;
-    this.container.appendChild(div);
+    appendAfterNewestRow(this.container, div);
     this.scrollToBottom();
   }
 

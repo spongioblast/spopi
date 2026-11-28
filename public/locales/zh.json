@@ -20,7 +20,7 @@
       "checkLater": "检查没有完成。请打开 设置 → 依赖项。",
       "toolsReady": "npm 和浏览器已就绪。其余的可以在 设置 → 依赖项 里用“全部测试”检查。",
       "packagesTitle": "推荐的软件包",
-      "packagesBody": "在 设置 → 软件包 → 推荐 中安装。它们带来按轮次的审阅和撤销、诊断、子代理和工作树。安装需要 npm。",
+      "packagesBody": "在 设置 → 软件包 → 推荐 中安装。它们带来按轮次的审阅和撤销、子代理，以及获取页面。用于你自己浏览器的 Surf 也在列表里，需要单独安装。",
       "packagesAction": "打开软件包",
       "npmRequired": "必需：npm (Node.js)",
       "npmRequiredBody": "Pi 用 npm 安装软件包，这台电脑上它不能工作。",
@@ -83,11 +83,13 @@
     "pushDetachedHead": "HEAD 处于分离状态，无法推送。请先检出一个分支。",
     "pushNoRemote": "此仓库未配置远程地址。",
     "pushBusy": "此项目正在执行其他 Git 操作，请稍后重试。",
+    "stalePath": "自这份列表显示以来，该文件的状态已变化。请再看一眼后重试。",
     "commit": "Commit",
     "stats": "+{additions} −{deletions} · 已暂存 {staged} · 修改 {changes} · 未跟踪 {untracked}",
     "summary": "{branch} · {upstream} · ↑{ahead} ↓{behind}",
     "noUpstream": "未配置上游分支",
     "confirmationRequired": "此文件同时包含已暂存和未暂存修改，确认整文件提交吗？",
+    "stagedChanged": "写好这条说明之后，已暂存的文件发生了变化。取消以查看它们，或再次按 Commit，提交现在暂存的内容。",
     "discardConfirm": "丢弃 {count} 个文件的修改？此操作不可撤销。",
     "truncated": "另有 {count} 项变更未显示",
     "commitMessageLabel": "提交说明",
@@ -397,7 +399,7 @@
     "refreshDirectoryAria": "刷新当前目录列表",
     "showHiddenFiles": "显示隐藏文件",
     "hideHiddenFiles": "不显示隐藏文件",
-    "showHiddenFilesAria": "显示或隐藏点文件及被忽略目录",
+    "showHiddenFilesAria": "显示或隐藏点文件",
     "openInFileManager": "在文件管理器中打开",
     "close": "关闭文件浏览器",
     "preview": {
@@ -432,6 +434,7 @@
       "loadError": "文件加载失败",
       "saveError": "文件保存失败",
       "readOnly": "只读",
+      "notUtf8": "此文件不是 UTF-8。为避免保存时损坏，仅以只读方式显示。",
       "markitdown": {
         "pythonMissing": "请安装 Python 3.10 或更高版本以预览此文件。",
         "pythonTooOld": "Python {version} 版本过低，请安装 Python 3.10 或更高版本。",
@@ -441,9 +444,7 @@
         "installWindows": "py -3 -m pip install \"markitdown[docx,pptx,xlsx,xls,outlook]\"",
         "remoteImageHidden": "远程图片已隐藏"
       },
-      "conflictMessage": "{name} 的磁盘内容已更改。要重新加载还是覆盖磁盘版本？",
-      "unchangedOne": "… {count} 行未更改 …",
-      "unchangedOther": "… {count} 行未更改 …"
+      "conflictMessage": "{name} 的磁盘内容已更改。要重新加载还是覆盖磁盘版本？"
     },
     "unsaved": {
       "title": "未保存的更改",
@@ -462,6 +463,19 @@
     "revealInExplorer": "在资源管理器中显示",
     "copyPath": "复制路径",
     "copyRelativePath": "复制相对路径",
+    "newFile": "新建文件",
+    "newFolder": "新建文件夹",
+    "rename": "重命名",
+    "delete": "删除",
+    "deleteTitle": "移到回收站",
+    "deleteConfirm": "将 {name} 移到回收站？可以从回收站还原。",
+    "namePlaceholder": "名称",
+    "invalidName": "名称不能包含 \\ 或 /。",
+    "alreadyExists": "已有同名的文件或文件夹。",
+    "protectedPath": "不能更改 .git 里的文件。",
+    "workspaceRoot": "不能更改项目文件夹本身。",
+    "outsideWorkspace": "该路径在项目之外。",
+    "opFailed": "无法更改该文件。",
     "git": {
       "modified": "已修改",
       "added": "已添加（已暂存）",
@@ -714,7 +728,8 @@
     "pinned": "置顶",
     "newChat": "在 {path} 中新建会话",
     "statusStreaming": "正在回复",
-    "statusUnread": "未读"
+    "statusUnread": "未读",
+    "needsInput": "等待你"
   },
   "updater": {
     "update": "更新",
@@ -782,7 +797,7 @@
       "npm": {
         "title": "安装软件包所需",
         "label": "npm (Node.js)",
-        "help": "Pi 用 npm 安装软件包。没有它，推荐软件包和 Surf 都无法安装。",
+        "help": "Pi 用 npm 安装软件包。没有 npm，就无法安装推荐的软件包。",
         "install": "安装 Node.js",
         "download": "从 nodejs.org 下载"
       },
@@ -790,7 +805,7 @@
         "title": "给 Pi 的浏览器",
         "agentBrowser": {
           "label": "开发浏览器 (agent-browser)",
-          "help": "它自己的无登录无头 Chrome。适合检查你做的页面和应用。"
+          "help": "自带的 Chrome，没有登录状态，用来检查你做的页面和应用。"
         },
         "chrome": {
           "label": "agent-browser 用的 Chrome",
@@ -799,26 +814,6 @@
           "downloadHelp": "一次性下载 Chrome for Testing，大约 206 MB。",
           "linuxDeps": "如果仍然无法启动，请安装它需要的库：",
           "noSandbox": "以 --no-sandbox 运行：此系统只允许通过包管理器安装的 Chrome 使用 Chrome 的沙箱。"
-        },
-        "both": "两者都打开时，Pi 用 agent-browser 看本地页面，用 Surf 看网页。",
-        "surf": {
-          "label": "你的浏览器 (Surf)",
-          "help": "操作你自己的 Chrome、Edge 或 Brave，并带上你的登录。适合在线检索和已登录的网站。打开时，它的工具会出现在每次提示里。",
-          "setup": "设置 Surf",
-          "step1": "安装 Surf 软件包。",
-          "install": "安装 Surf",
-          "step2": "打开扩展页面，打开开发者模式，选择加载未打包的扩展，然后选这个文件夹：",
-          "openExtensions": "在 {browser} 中打开扩展页面",
-          "step3": "粘贴 Surf 扩展卡片上显示的 ID：",
-          "extensionId": "扩展 ID",
-          "connect": "连接",
-          "connectAgain": "重新连接",
-          "invalidId": "扩展 ID 是 32 个从 a 到 p 的字母。",
-          "step4": "重启浏览器，然后测试连接。",
-          "test": "测试",
-          "snap": "Snap 版 Chromium 无法与 Surf 通信。请使用 deb 版的 Chrome 或 Chromium。",
-          "noBrowser": "没有找到 Chrome、Edge 或 Brave。",
-          "needsNpm": "请先安装 Node.js。Surf 的软件包来自 npm。"
         }
       }
     },
@@ -1365,8 +1360,7 @@
     "inlineEditWorking": "正在编辑…",
     "inlineEditNoChange": "Pi 没有修改所选内容。",
     "inlineEditStale": "Pi 处理期间所选内容已更改。请重新选择后再试。",
-    "selectionAsk": "问 Pi",
-    "noChanges": "无更改"
+    "selectionAsk": "问 Pi"
   },
   "dock": {
     "tabs": "面板",
@@ -1376,12 +1370,6 @@
     "cockpit": "驾驶舱",
     "status": "会话与服务器指标",
     "noProblems": "没有问题。在编辑文件的运行之后，项目检查会在这里列出发现的问题。",
-    "lensError": "语言检查失败",
-    "languageServers": {
-      "none": "语言服务器：没有运行",
-      "active": "语言服务器：{names}",
-      "failed": "失败：{reason}"
-    },
     "problemSeverity": {
       "error": "错误",
       "warning": "警告",
@@ -1400,7 +1388,13 @@
   },
   "search": {
     "placeholder": "搜索文件",
-    "noHits": "没有匹配"
+    "noHits": "没有匹配",
+    "matchCase": "区分大小写",
+    "wholeWord": "全字匹配",
+    "useRegex": "使用正则表达式",
+    "namesOnly": "仅文件名",
+    "regexNeedsRipgrep": "正则表达式需要 PATH 中的 ripgrep (rg)",
+    "invalidRegex": "这个正则表达式无效"
   },
   "contextInspector": {
     "title": "上下文",
@@ -1449,18 +1443,57 @@
       "workers": {
         "why": "侦察、执行和复查子代理，在输入框上方查看、打开和停止"
       },
-      "context": {
-        "why": "查看模型实际看到的提示"
-      },
-      "fff": {
-        "why": "代理侧模糊搜索"
-      },
-      "worktrees": {
-        "why": "每个 git worktree 一个会话，可创建、进入、合并和删除"
-      },
       "web": {
-        "why": "让 Pi 获取你指定的页面"
+        "why": "搜索并获取页面。不使用浏览器。"
+      },
+      "surf": {
+        "why": "让 Pi 使用你自己的 Chrome、Edge 或 Brave，以及你的登录状态，访问你已登录的网站。需要在浏览器里做一次简短设置。开启期间，它的工具会出现在每条提示里。"
       }
+    },
+    "details": "详情",
+    "setup": {
+      "needed": "需要设置",
+      "connected": "已连接，id {id}",
+      "setUp": "设置",
+      "setUpAgain": "重新设置",
+      "test": "测试"
+    },
+    "commands": {
+      "title": "命令",
+      "noChat": "打开一个聊天才能插入这条命令。"
+    },
+    "docs": {
+      "title": "文档"
+    },
+    "config": {
+      "title": "配置",
+      "edit": "编辑",
+      "missing": "这个文件还不存在。保存时会创建它。",
+      "settings": "这个软件包的设置保存在 Pi 的设置文件里。",
+      "openSettings": "打开高级配置",
+      "docs": "文档",
+      "dialogTitle": "{name}"
+    },
+    "surf": {
+      "title": "设置 Surf",
+      "nodeMissing": "Surf 的本机主机需要 Node.js。",
+      "openDependencies": "打开依赖项",
+      "stepLoad": "打开扩展页面，打开开发者模式，选择加载未打包的扩展，然后选这个文件夹。",
+      "openExtensions": "在 {browser} 中打开扩展页面",
+      "stepConnect": "粘贴 Surf 扩展卡片上显示的 ID。",
+      "extensionId": "扩展 ID",
+      "connect": "连接",
+      "connected": "已连接",
+      "invalidId": "扩展 ID 是 32 个从 a 到 p 的字母。",
+      "stepTest": "重启浏览器，然后测试连接。",
+      "test": "测试",
+      "testing": "正在测试…",
+      "working": "已连接。Surf 可以访问浏览器。",
+      "failed": "Surf 没有连上。",
+      "browserClosed": "Surf 无法连接浏览器。请打开浏览器并启用 Surf 扩展，然后重新测试。",
+      "timedOut": "Surf 在 8 秒内没有响应。",
+      "snap": "Snap 版 Chromium 无法与 Surf 通信。请使用 deb 版的 Chrome 或 Chromium。",
+      "noBrowser": "没有找到 Chrome、Edge 或 Brave。"
     }
   },
   "recommended": {
@@ -1481,8 +1514,8 @@
     "newSessionHint": "在这个项目里再开一个会话。",
     "openFolder": "打开文件夹",
     "openFolderHint": "在这台电脑上选一个文件夹，把它作为项目打开。文件夹对话框属于 SPOPI 窗口。",
-    "worktree": "新建工作树任务",
-    "worktreeHint": "填入 /worktree create。工作树是这个仓库的另一份检出，Pi 可以在别的分支上工作，而不改动你已经打开的文件。",
+    "worktree": "新建工作树",
+    "worktreeHint": "询问分支名称，并在新的工作树里打开聊天。",
     "models": "本地模型",
     "touched": "本轮文件"
   },
@@ -1518,8 +1551,17 @@
     "turnGone": "这一轮的改动已不再保留。pi-workspace-history 只保留每个项目最近的几个会话。",
     "noGit": "不是 Git 仓库",
     "loadFailed": "无法加载改动。",
+    "working": "Pi 仍在工作。这是上一轮已完成的改动。",
+    "gitGroupGone": "这个文件在这个分组里已经没有更改了。",
+    "gitGroup": {
+      "staged": "已暂存",
+      "changes": "修改",
+      "untracked": "未跟踪",
+      "head": "未提交的更改"
+    },
     "label": {
       "turn": "第 {n} 轮",
+      "turnWhole": "第 {n} 轮（整次运行）",
       "latest": "最新一轮",
       "session": "本会话",
       "git": "工作区"
@@ -1583,22 +1625,27 @@
       "writing": "正在写入 {target}",
       "editing": "正在编辑 {target}",
       "running": "正在运行 {target}",
+      "searching": "正在搜索 {target}",
+      "finding": "正在查找 {target}",
+      "listing": "正在列出 {target}",
       "tool": "正在使用 {target}",
       "thinking": "思考中",
       "answering": "正在撰写回答",
-      "working": "工作中"
+      "working": "工作中",
+      "checking": "正在检查…",
+      "elapsedSeconds": "{seconds}秒",
+      "elapsedMinutes": "{minutes}分{seconds}秒",
+      "retrying": "正在重试（{attempt}/{max}）",
+      "retryIn": "正在重试（{attempt}/{max}），{seconds} 秒后"
     },
     "steerPlaceholder": "引导正在进行的回合...",
+    "queuePlaceholder": "将消息加入队列。Alt+Enter 立即引导",
+    "earlierMessages": "更早的消息",
+    "turnAction": {
+      "restore": "撤销上一轮",
+      "fork": "从此处分叉"
+    },
     "turn": {
-      "worked": "工作了 {duration}",
-      "readFile": "读取了 {count} 个文件",
-      "readFiles": "读取了 {count} 个文件",
-      "ranCommand": "运行了 {count} 条命令",
-      "ranCommands": "运行了 {count} 条命令",
-      "editedFile": "编辑了 {count} 个文件",
-      "editedFiles": "编辑了 {count} 个文件",
-      "thought": "思考了 {duration}",
-      "tokens": "输入 {in} / 输出 {out}",
       "changed": {
         "one": "更改了 {count} 个文件 +{add} −{del} · 审阅",
         "other": "更改了 {count} 个文件 +{add} −{del} · 审阅"
@@ -1618,12 +1665,6 @@
     },
     "customUiTab": "扩展",
     "notice": {
-      "compacting": "正在压缩上下文…",
-      "compacted": "上下文已压缩",
-      "compactionFailed": "压缩失败",
-      "compactionFailedWith": "压缩失败：{error}",
-      "summaryRetryIn": "{seconds} 秒后第 {attempt} 次重试摘要",
-      "summaryRetrying": "正在重试摘要（{source}）",
       "extensionFailed": "扩展失败"
     },
     "piHung": {
@@ -1631,7 +1672,12 @@
       "restart": "重启 Pi",
       "wait": "继续等待",
       "restarting": "正在重启 Pi…"
-    }
+    },
+    "piExit": {
+      "message": "Pi 已停止。",
+      "restart": "重新启动"
+    },
+    "retryReply": "在分叉中重试"
   },
   "pair": {
     "allow": "允许",
@@ -1664,6 +1710,15 @@
     "downloadAndInstallUpdateTitle": "Download and install update",
     "filesTitle": "文件",
     "closeTitle": "关闭",
+    "closeBusyTerminal": "终端里还有命令在运行。关闭此窗口会停止它。",
+    "closeBusyTerminals": "终端里还有 {count} 条命令在运行。关闭此窗口会停止它们。",
+    "closeBusyTerminalLeave": "终端里还有命令在运行。离开此项目会停止它。",
+    "closeBusyTerminalsLeave": "终端里还有 {count} 条命令在运行。离开此项目会停止它们。",
+    "stopCommandTitle": "停止正在运行的命令？",
+    "stopCommandsTitle": "停止正在运行的这些命令？",
+    "closeAnyway": "仍然关闭",
+    "closeTerminalAlso": "终端里还有命令在运行，关闭时会停止它。",
+    "closeTerminalsAlso": "终端里还有 {count} 条命令在运行，关闭时会停止它们。",
     "toggleFileBrowserLabel": "Toggle file browser",
     "keyboardShortcutsLabel": "Keyboard shortcuts",
     "conversationNavigatorLabel": "Conversation navigator",
@@ -1743,6 +1798,8 @@
     "queuedFollowUp": "后续",
     "removeQueued": "移除排队的消息",
     "sendNowTitle": "停止当前回复(未完成的思考将被丢弃)并立即发送",
+    "steerNow": "引导",
+    "steerNowTitle": "在当前步骤之后发送，不停止回复",
     "queue": {
       "header": "{count} 条排队中",
       "steerTitle": "在当前步骤之后发送",
@@ -1775,7 +1832,8 @@
     "center": {
       "dismissNotificationLabel": "Dismiss notification"
     },
-    "title": "通知"
+    "title": "通知",
+    "saveDeferred": "有一项设置未能保存。连接恢复后会保存。"
   },
   "session": {
     "search": {

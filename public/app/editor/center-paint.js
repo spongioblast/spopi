@@ -5,7 +5,6 @@ import { t } from "../i18n/i18n.js";
 import { missingWorkspace, setMissingPainter } from "../session/missing-workspace.js";
 import { requestLocateFolder } from "../session/workspace-actions.js";
 import { headerChromeRefs } from "../shell/chrome/chat.js";
-import { composerChromeRefs } from "../shell/chrome/composer.js";
 import { filePreviewRefs } from "../shell/chrome/file-preview.js";
 import { sidebarChromeRefs } from "../shell/chrome/sidebar.js";
 import { paintBreadcrumb } from "../shell/header-breadcrumb.js";
@@ -14,6 +13,7 @@ import {
   paintSubagent,
   subagentPaneElement,
 } from "../subagents/subagent-view.js";
+import { homeWorktreeAvailable, openHomeWorktree } from "../worktree/worktree-offer.js";
 import { centerReviewOpen, centerSubagentOpen, chooseCenterMode } from "./center-mode.js";
 import { homePaneElement } from "./home-pane.js";
 import { ensureReviewHosts, paintReview, reviewPaneElement } from "./review-pane.js";
@@ -190,8 +190,10 @@ function actionRow() {
   row.append(
     actionButton("home.newSession", false, clickSidebar("newSessionBtn"), "home.newSessionHint"),
     actionButton("home.openFolder", false, clickSidebar("openFolderBtn"), "home.openFolderHint"),
-    actionButton("home.worktree", false, openWorktree, "home.worktreeHint"),
   );
+  if (homeWorktreeAvailable()) {
+    row.append(actionButton("home.worktree", false, openHomeWorktree, "home.worktreeHint"));
+  }
   return row;
 }
 
@@ -214,13 +216,6 @@ function actionButton(labelKey, disabled = false, onClick, hintKey) {
   button.disabled = disabled;
   if (onClick) button.addEventListener("click", onClick);
   return button;
-}
-
-function openWorktree() {
-  const input = composerChromeRefs().messageInput;
-  if (!(input instanceof HTMLTextAreaElement) && !(input instanceof HTMLInputElement)) return;
-  input.value = "/worktree create ";
-  input.focus();
 }
 
 /** @param {HTMLElement} home */

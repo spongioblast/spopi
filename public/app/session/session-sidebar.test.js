@@ -5,7 +5,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n, t } from "../i18n/i18n.js";
-import { resetUiStore, uiStore } from "../storage/ui-store.js";
+import {
+  applyRemote,
+  createUiStoreBinding,
+  hydrateUiStore,
+  isUiStoreHydrated,
+  resetUiStore,
+  uiStore,
+} from "../storage/ui-store.js";
 import { noteHiddenPath, noteMissingPath, resetMissingWorkspaces } from "./missing-workspace.js";
 import { clearSessionListCache, seedSessionListCache } from "./session-list-cache.js";
 import { SessionSidebar } from "./session-sidebar.js";
@@ -936,22 +943,30 @@ describe("SessionSidebar.render", () => {
   });
 
   it("marks a just-started, unsaved session at the top of its project until it is saved", async () => {
-    const { sidebar, container } = makeSidebar([
+    const { sidebar, container, onSelect } = makeSidebar([
       { id: "s-1", timestamp: new Date().toISOString(), name: "Older" },
     ]);
     await sidebar.load();
     sidebar.setActive("temporary-abc");
-    const unsaved = container.querySelector(".project-group.current-project .session-item-unsaved");
+    const unsaved = container.querySelector(
+      '.session-item-unsaved[data-session-id="temporary-abc"]',
+    );
     expect(unsaved?.textContent).toBe("New session");
     expect(unsaved?.classList.contains("active")).toBe(true);
     sidebar.setActive("s-1");
-    expect(container.querySelector(".session-item-unsaved")).toBeNull();
+    const kept = container.querySelector('.session-item-unsaved[data-session-id="temporary-abc"]');
+    expect(kept?.dataset.sessionId).toBe("temporary-abc");
+    expect(kept?.classList.contains("active")).toBe(false);
+    expect(container.querySelector('.session-item.active[data-session-id="s-1"]')).not.toBeNull();
+    kept?.click();
+    expect(onSelect).toHaveBeenCalledWith({ id: "temporary-abc", isCurrentWorkspace: true });
   });
 
   it("marks a new session that already has Pi's id from an adopted standby", async () => {
-    const { sidebar, container } = makeSidebar([
-      { id: "s-1", timestamp: new Date().toISOString(), name: "Older" },
-    ]);
+    const { sidebar, container } = makeSidebar(
+      [{ id: "s-1", timestamp: new Date().toISOString(), name: "Older" }],
+      { getTarget: () => ({ workspaceId: "ws-1", sessionId: "s-1" }) },
+    );
     await sidebar.load();
     sidebar.setActive("s-1");
     expect(container.querySelector(".session-item-unsaved")).toBeNull();
@@ -1106,6 +1121,36 @@ describe("SessionSidebar.render", () => {
         .querySelector('.session-item[data-session-id="s-1"]')
         .classList.contains("streaming"),
     ).toBe(false);
+  });
+
+  it("marks a background session that is waiting and clears it when that session is open", async () => {
+    const { sidebar, container } = makeSidebar([
+      { id: "s-1", timestamp: new Date().toISOString(), name: "One" },
+      { id: "s-active", timestamp: new Date().toISOString(), name: "Active" },
+    ]);
+    await sidebar.load();
+    sidebar.setNeedsInput("s-1", true);
+    const row = container.querySelector('.session-item[data-session-id="s-1"]');
+    expect(row.classList).toContain("needs-input");
+    expect(row.textContent).toContain("Waiting for you");
+    sidebar.setActive("s-1");
+    expect(row.classList.contains("needs-input")).toBe(false);
+    sidebar.setNeedsInput("s-1", false);
+    expect(sidebar.needsInput.has("s-1")).toBe(false);
+  });
+
+  it("moves a waiting mark onto the formal session id", async () => {
+    const { sidebar, container } = makeSidebar([
+      { id: "formal-a", timestamp: new Date().toISOString(), name: "A" },
+    ]);
+    await sidebar.load();
+    sidebar.setNeedsInput("temporary-a", true);
+    expect(container.querySelector(".session-item.needs-input")).toBeNull();
+    sidebar.rekeyStatus("temporary-a", "formal-a");
+    expect(
+      container.querySelector('.session-item[data-session-id="formal-a"]').classList,
+    ).toContain("needs-input");
+    expect(sidebar.needsInput.has("temporary-a")).toBe(false);
   });
 
   it("hydrates unread and in-progress statuses from session summaries", async () => {
@@ -1362,6 +1407,27 @@ describe("SessionSidebar.pinned", () => {
     expect(pinnedIdx).toBeGreaterThan(recentIdx);
     expect(projectIdx).toBeGreaterThan(pinnedIdx);
   });
+
+  it("merges a pin made before hydration into the saved list", async () => {
+    let release = () => {};
+    const hydrating = hydrateUiStore({
+      list: () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              "ui.sessions.pinnedItems": { v: 1, workspaces: [], sessions: ["saved"] },
+            });
+        }),
+    });
+    const { sidebar } = makeSidebar([]);
+    sidebar.pinnedStore.pinSession("late");
+    expect(sidebar.pinnedStore.isSessionPinned("late")).toBe(false);
+    release();
+    await hydrating;
+    expect(sidebar.pinnedStore.isSessionPinned("saved")).toBe(true);
+    expect(sidebar.pinnedStore.isSessionPinned("late")).toBe(true);
+    sidebar.destroy();
+  });
 });
 
 describe("project actions", () => {
@@ -1543,5 +1609,80 @@ describe("worktree groups", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     /** @type {HTMLElement | null | undefined} */ (toggle)?.click();
     expect(group?.querySelector(".project-sessions")?.classList.contains("collapsed")).toBe(true);
+  });
+});
+
+describe("SessionSidebar preference hydration", () => {
+  beforeEach(() => {
+    clearSessionListCache();
+    resetUiStore();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows archives that arrive after the sidebar opens and does not write early", async () => {
+    let release = () => {};
+    const hydrating = hydrateUiStore({
+      list: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ "ui.sessions.archived": ["a", "b"] });
+        }),
+    });
+    const writes = [];
+    const originalSetItem = uiStore.setItem.bind(uiStore);
+    vi.spyOn(uiStore, "setItem").mockImplementation((key, value) => {
+      writes.push(key);
+      return originalSetItem(key, value);
+    });
+    const { sidebar, container } = makeSidebar(
+      [
+        { id: "a", name: "A" },
+        { id: "b", name: "B" },
+        { id: "c", name: "C" },
+      ],
+      { getTarget: () => ({ workspaceId: "ws-1", sessionId: "a" }) },
+    );
+    sidebar.setActive("a");
+    await sidebar.load();
+    expect(writes.filter((key) => key.startsWith("ui.sessions."))).toEqual([]);
+    expect(isUiStoreHydrated()).toBe(false);
+    release();
+    await hydrating;
+    sidebar.reloadUiPrefs();
+    expect(sidebar.isArchived("a")).toBe(true);
+    expect(sidebar.isArchived("b")).toBe(true);
+    expect(container.querySelector(".project-archived-toggle")?.textContent).toContain("2");
+    sidebar.toggleArchived("c");
+    expect(JSON.parse(uiStore.getItem("ui.sessions.archived") || "[]")).toEqual(["a", "b", "c"]);
+    sidebar.destroy();
+  });
+
+  it("keeps an archive from the other window when this window archives", async () => {
+    await hydrateUiStore({ list: async () => ({}) });
+    createUiStoreBinding({
+      set(key, value) {
+        applyRemote(key, value);
+        return Promise.resolve(value);
+      },
+    });
+    const sessions = [
+      { id: "x", name: "X" },
+      { id: "y", name: "Y" },
+    ];
+    const first = makeSidebar(sessions);
+    const second = makeSidebar(sessions);
+    await first.sidebar.load();
+    await second.sidebar.load();
+    first.sidebar.toggleArchived("x");
+    expect(second.sidebar.isArchived("x")).toBe(true);
+    second.sidebar.toggleArchived("y");
+    expect(first.sidebar.isArchived("x")).toBe(true);
+    expect(first.sidebar.isArchived("y")).toBe(true);
+    expect(second.sidebar.isArchived("x")).toBe(true);
+    expect(JSON.parse(uiStore.getItem("ui.sessions.archived") || "[]")).toEqual(["x", "y"]);
+    first.sidebar.destroy();
+    second.sidebar.destroy();
   });
 });

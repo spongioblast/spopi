@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -308,16 +307,11 @@ fn show_blob_bytes(git_dir: &Path, spec: &str) -> Option<Vec<u8>> {
 }
 
 fn git_stdout(git_dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut command = Command::new("git");
-    crate::platform::windows_child::hide_console(&mut command);
-    let git = git_dir.to_string_lossy().to_string();
-    let mut full = vec!["--git-dir", git.as_str()];
-    full.extend(args);
-    let output = command.args(full).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(output.stdout)
+    let owned = args.iter().copied().map(std::ffi::OsString::from);
+    let command = crate::git::git_command_shadow(git_dir, None, owned);
+    let (stdout, _stderr, success) =
+        crate::git::run_git(command, crate::git::GIT_READ_DEADLINE).ok()?;
+    success.then_some(stdout)
 }
 
 fn blob_side(bytes: Option<Vec<u8>>) -> (String, bool, bool, bool) {
@@ -392,53 +386,59 @@ fn resolved_turn(git_dir: &Path, scope: &str) -> Option<ShadowTurn> {
 }
 
 fn git_output(git_dir: &Path, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
-    crate::platform::windows_child::hide_console(&mut command);
-    let git = git_dir.to_string_lossy().to_string();
-    let mut full = vec!["--git-dir", git.as_str()];
-    full.extend(args);
-    let output = command.args(full).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let stdout = git_stdout(git_dir, args)?;
+    Some(String::from_utf8_lossy(&stdout).trim().to_string())
 }
 
 fn diff_names(git_dir: &Path, scope: &str) -> Vec<ShadowHistoryFile> {
-    let mut command = Command::new("git");
-    crate::platform::windows_child::hide_console(&mut command);
-    let git = git_dir.to_string_lossy().to_string();
     let Some((before, after)) = scope_range(git_dir, scope) else {
         return Vec::new();
     };
+    // `-z` keeps spaces and non-ASCII names whole. `--no-renames` is one status
+    // and one path per record, so a rename is the current path (added) rather than the old one.
     let args = [
-        "--git-dir",
-        git.as_str(),
+        "-c",
+        "core.quotePath=false",
         "diff",
         "--name-status",
-        &before,
-        &after,
+        "--no-renames",
+        "-z",
+        before.as_str(),
+        after.as_str(),
     ];
-    let Some(output) = command.args(args).output().ok() else {
+    let Some(stdout) = git_stdout(git_dir, &args) else {
         return Vec::new();
     };
-    if !output.status.success() {
-        return Vec::new();
+    parse_diff_name_status_z(&stdout)
+}
+
+/// NUL-separated pairs from `git diff --name-status --no-renames -z`.
+fn parse_diff_name_status_z(bytes: &[u8]) -> Vec<ShadowHistoryFile> {
+    let tokens: Vec<&[u8]> = bytes
+        .split(|byte| *byte == 0)
+        .filter(|token| !token.is_empty())
+        .collect();
+    let mut files = Vec::new();
+    let mut index = 0;
+    while index + 1 < tokens.len() {
+        let status = String::from_utf8_lossy(tokens[index])
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_string();
+        let path = String::from_utf8_lossy(tokens[index + 1]).into_owned();
+        if !path.is_empty() {
+            files.push(ShadowHistoryFile { path, status });
+        }
+        index += 2;
     }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let status = parts.next()?.chars().next()?.to_string();
-            let path = parts.next()?.to_string();
-            Some(ShadowHistoryFile { path, status })
-        })
-        .collect()
+    files
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn temp(label: &str) -> PathBuf {
         let nonce = std::time::SystemTime::now()
@@ -642,6 +642,56 @@ mod tests {
         let huge = vec![b'a'; crate::data::summary::EDIT_SIZE_LIMIT + 1];
         let large = blob_side(Some(huge));
         assert!(large.3 && large.0.is_empty());
+    }
+
+    #[test]
+    fn session_paths_keep_spaces_and_non_ascii() {
+        let root = temp("paths");
+        let workspace = root.join("project");
+        let work = root.join("work");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        let ws_dir = root.join("storage").join("workspaces").join("abc");
+        let session = ws_dir.join("sessions").join("sess");
+        let repo = session.join("repo.git");
+        fs::create_dir_all(&session).unwrap();
+        let real = workspace.canonicalize().unwrap();
+        let meta = serde_json::json!({ "realpath": real, "cwd": real });
+        fs::write(
+            ws_dir.join("meta.json"),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        git(&repo, &work, &["init", "-q"]);
+        git(&repo, &work, &["config", "core.quotePath", "true"]);
+        fs::write(work.join("a b.txt"), "one\n").unwrap();
+        fs::write(work.join("ä.txt"), "umlaut\n").unwrap();
+        git(&repo, &work, &["add", "-A"]);
+        git(&repo, &work, &["commit", "-q", "-m", "base"]);
+        fs::write(work.join("a b.txt"), "two\n").unwrap();
+        fs::write(work.join("ä.txt"), "changed\n").unwrap();
+        git(&repo, &work, &["add", "-A"]);
+        git(&repo, &work, &["commit", "-q", "-m", "edit"]);
+        let storage = root.join("storage");
+        let record = shadow_history_files_at(&storage, &workspace, "sess", "session").unwrap();
+        let mut paths: Vec<_> = record.files.iter().map(|file| file.path.clone()).collect();
+        paths.sort();
+        assert_eq!(paths, ["a b.txt".to_string(), "ä.txt".to_string()]);
+        let git_dir = find_git_dir(&ws_dir.join("sessions"), "sess").unwrap();
+        let (before, after) = scope_range(&git_dir, "session").unwrap();
+        let spaced = pair_from_blobs(
+            show_blob_bytes(&git_dir, &format!("{before}:a b.txt")),
+            show_blob_bytes(&git_dir, &format!("{after}:a b.txt")),
+        );
+        assert_eq!(spaced.before, "one\n");
+        assert_eq!(spaced.after, "two\n");
+        let marked = pair_from_blobs(
+            show_blob_bytes(&git_dir, &format!("{before}:ä.txt")),
+            show_blob_bytes(&git_dir, &format!("{after}:ä.txt")),
+        );
+        assert_eq!(marked.before, "umlaut\n");
+        assert_eq!(marked.after, "changed\n");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

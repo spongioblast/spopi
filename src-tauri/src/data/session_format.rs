@@ -6,7 +6,7 @@ use super::*;
 /// Lines of a session file. A line that is not UTF-8 is skipped (the reader has
 /// consumed it); any other read error ends the file, because `lines()` repeats
 /// it forever (for example a directory named `*.jsonl` on Linux and macOS).
-fn session_lines(file: std::fs::File) -> impl Iterator<Item = String> {
+pub(crate) fn session_lines(file: std::fs::File) -> impl Iterator<Item = String> {
     BufReader::new(file)
         .lines()
         .map_while(|line| match line {

@@ -7,7 +7,11 @@ import { t } from "../i18n/i18n.js";
  * @typedef {import("./packages-installed.js").ManagedPackage} ManagedPackage
  */
 
-/** @type {Array<{ name?: string, state?: string, error?: string }>} */
+/**
+ * @typedef {{ name: string, description?: string }} PackageCommand
+ */
+
+/** @type {Array<{ name?: string, state?: string, error?: string, commands?: PackageCommand[] }>} */
 let healthRows = [];
 
 /**
@@ -57,4 +61,15 @@ export function appendHealthFailure(parent, pkg) {
 export function displayStatus(pkg) {
   if (pkg.status === "loaded" && healthFor(pkg)?.state === "failed") return "failed";
   return pkg.status;
+}
+
+/**
+ * Slash commands Pi reported for this package. Tools are not included.
+ * @param {{ packageName?: string | null, source?: string }} pkg
+ * @returns {PackageCommand[]}
+ */
+export function commandsFor(pkg) {
+  const commands = healthFor(pkg)?.commands;
+  if (!Array.isArray(commands)) return [];
+  return commands.filter((command) => command && typeof command.name === "string" && command.name);
 }

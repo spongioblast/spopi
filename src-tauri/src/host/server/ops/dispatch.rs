@@ -19,14 +19,16 @@ pub(crate) async fn dispatch_host_operation(
 ) -> Result<Value, OpError> {
     match operation {
         "get_preference" | "set_preference" | "remove_preference" | "list_preferences" => {
-            preferences::dispatch(state, request_id, operation, frame)
+            preferences::dispatch(state, client_id, request_id, operation, frame)
         }
         "list_pi_packages"
         | "browse_pi_packages"
         | "check_pi_package_updates"
         | "install_pi_package"
         | "remove_pi_package"
-        | "update_pi_package" => packages::dispatch(state, request_id, operation, frame).await,
+        | "update_pi_package"
+        | "read_package_config"
+        | "write_package_config" => packages::dispatch(state, request_id, operation, frame).await,
         "list_mcp_servers" | "add_mcp_server" | "remove_mcp_server" => {
             mcp::dispatch(state, request_id, operation, frame).await
         }
@@ -76,6 +78,7 @@ pub(crate) async fn dispatch_host_operation(
         | "cancel_dependency_install"
         | "surf_extension_path"
         | "surf_connect"
+        | "surf_status"
         | "open_browser_extensions" => {
             dependencies::dispatch(state, request_id, operation, frame).await
         }

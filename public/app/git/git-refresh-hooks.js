@@ -31,6 +31,7 @@ function endsWithNewline(dataBase64, data) {
 /**
  * @typedef {{
  *   refresh?: (() => void) | null,
+ *   refreshHeader?: (() => void) | null,
  *   isVisible?: (() => boolean) | null,
  *   subscribe?: ((listener: (frame: GitRefreshFrame) => void) => (() => void) | void | undefined) | null,
  *   bashDelayMs?: number,
@@ -38,6 +39,8 @@ function endsWithNewline(dataBase64, data) {
  *   pollMs?: number,
  * }} GitRefreshHooksOptions
  */
+
+const WORKTREE_TOOLS = new Set(["bash", "edit", "write"]);
 
 /**
  * @param {GitRefreshHooksOptions} [options]
@@ -49,6 +52,7 @@ function endsWithNewline(dataBase64, data) {
  */
 export function createGitRefreshHooks({
   refresh,
+  refreshHeader,
   isVisible,
   subscribe,
   bashDelayMs = 500,
@@ -64,15 +68,32 @@ export function createGitRefreshHooks({
 
   const run = () => {
     refresh?.();
+    refreshHeader?.();
   };
 
   /** @param {GitRefreshFrame} frame */
   const onFrame = (frame) => {
+    if (frame?.type === "agent_settled") {
+      clearTimeout(bashTimer);
+      bashTimer = 0;
+      run();
+      return;
+    }
     if (frame?.type !== "tool_execution_end") return;
-    if (frame.toolName !== "bash" && frame.tool_name !== "bash") return;
+    const name = frame.toolName || frame.tool_name;
+    if (!WORKTREE_TOOLS.has(name || "")) return;
     clearTimeout(bashTimer);
     bashTimer = setTimeout(run, bashDelayMs);
   };
+
+  const onFocus = () => {
+    if (isVisible?.()) run();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") onFocus();
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisibility);
 
   /** @param {{ dataBase64?: string, data?: string, terminalId?: string }} detail */
   const handleTerminalInput = (detail) => {
@@ -105,6 +126,8 @@ export function createGitRefreshHooks({
     destroy() {
       unsubscribe?.();
       unbindInput();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(bashTimer);
       clearTimeout(shellTimer);
       stopPoll();

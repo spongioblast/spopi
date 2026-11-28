@@ -247,6 +247,36 @@ test("git scope reads HEAD against the working tree and skips conflicts", async 
   expect(loaded.files[1].after).toBe("");
 });
 
+test("git scope reads files four at a time", async () => {
+  let active = 0;
+  let max = 0;
+  const entries = ["a", "b", "c", "d", "e"].map((name) => ({
+    displayPath: `${name}.js`,
+    xy: " M",
+    pathBytesBase64: name,
+  }));
+  const sources = createReviewSources({
+    isGitRepo: () => true,
+    files: {
+      readFile: async () => {
+        active += 1;
+        max = Math.max(max, active);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        active -= 1;
+        return { content: "n", isBinary: false };
+      },
+    },
+    git: {
+      status: async () => ({ entries }),
+      fileAtHeadText: async () => ({ content: "o", exists: true, binary: false }),
+    },
+  });
+  const loaded = await sources.load("git");
+  expect(loaded.files).toHaveLength(5);
+  expect(max).toBeLessThanOrEqual(4);
+  expect(max).toBeGreaterThan(1);
+});
+
 test("a folder that is not a git repo reports noGit", async () => {
   const sources = createReviewSources({ isGitRepo: () => false });
   await expect(sources.load("git")).resolves.toMatchObject({ unavailable: "noGit", files: [] });

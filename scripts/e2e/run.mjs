@@ -43,6 +43,9 @@ const cargo = spawn(
       CARGO_TARGET_DIR: join(root, "src-tauri", "target"),
       SPOPI_E2E_STOP: stopFile,
       PI_SKIP_VERSION_CHECK: "1",
+      // Pi 1.6.1 downloads fd and rg before it runs an initial /mcp, and that
+      // download outlasts the spec. Offline skips it; the echo server is local.
+      PI_OFFLINE: "1",
       PI_CODING_AGENT_DIR: agentDir,
     },
     stdio: ["ignore", "pipe", "inherit"],

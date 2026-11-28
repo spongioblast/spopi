@@ -81,6 +81,13 @@ impl PiRuntime {
             .coordinator
             .lock()
             .map_err(|_| "Runtime coordinator lock poisoned".to_string())?;
+        // A second snapshot can still name the temporary id after the first
+        // one adopted the formal id. That is the same binding, not a clash.
+        if let Some(existing) = coordinator.target_of_instance(&current.instance_id) {
+            if existing.session_id == session_id {
+                return Ok(existing);
+            }
+        }
         let binding_event = coordinator
             .emit_event(
                 current,

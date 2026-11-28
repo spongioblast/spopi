@@ -1,17 +1,15 @@
 // ABOUTME: Builds the dependency report shown on first launch and in Settings.
-// ABOUTME: A quick check skips the browser and Surf probes.
+// ABOUTME: A quick check skips the browser probe. Surf is not part of this report.
 
 use std::path::Path;
 
 use serde::Serialize;
 
 use super::agent_browser::{bundled_agent_browser, probe_browser};
-use super::browsers::detect_browsers;
 use super::npm::{
     npm_command, npm_install_offer, npm_version, NpmInstallOffer, NpmSettingsLocations,
 };
-use super::surf::{probe_connection, registered_extension_id, surf_cli, surf_package_state};
-use crate::pi::binary::{locked_pi_version, pi_agent_dir};
+use crate::pi::binary::locked_pi_version;
 use crate::pi::launch::PiLaunchResolver;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -51,7 +49,6 @@ pub struct DependencyReport {
     pub agent_browser: DependencyStatus,
     pub npm: DependencyStatus,
     pub browser: DependencyStatus,
-    pub surf: DependencyStatus,
 }
 
 pub async fn check_dependencies(
@@ -70,19 +67,14 @@ pub async fn check_dependencies(
             agent_browser,
             npm,
             browser: plain("unknown"),
-            surf: plain("unknown"),
         };
     }
-    let (browser, surf) = tokio::join!(
-        check_browser(static_dir, agent_browser_enabled),
-        check_surf(),
-    );
+    let browser = check_browser(static_dir, agent_browser_enabled).await;
     DependencyReport {
         pi,
         agent_browser,
         npm,
         browser,
-        surf,
     }
 }
 
@@ -248,92 +240,12 @@ async fn check_browser(static_dir: &Path, enabled: bool) -> DependencyStatus {
     }
 }
 
-async fn check_surf() -> DependencyStatus {
-    let mut status = surf_status().await;
-    if status.installed == Some(true) {
-        let browsers = status.browsers.as_deref().unwrap_or_default();
-        status.extension_id =
-            registered_extension_id(browsers.iter().map(|browser| browser.id.as_str()));
-    }
-    status
-}
-
-async fn surf_status() -> DependencyStatus {
-    let browsers = detect_browsers();
-    let agent_dir = pi_agent_dir();
-    let package =
-        agent_dir
-            .as_deref()
-            .map(surf_package_state)
-            .unwrap_or(super::surf::SurfPackage {
-                installed: false,
-                enabled: false,
-            });
-    if !package.installed {
-        return DependencyStatus {
-            state: "not_installed".into(),
-            installed: Some(false),
-            enabled: Some(false),
-            browsers: Some(browsers),
-            ..plain("not_installed")
-        };
-    }
-    if !package.enabled {
-        return DependencyStatus {
-            state: "off".into(),
-            installed: Some(true),
-            enabled: Some(false),
-            browsers: Some(browsers),
-            ..plain("off")
-        };
-    }
-    let Some(dir) = agent_dir.as_deref() else {
-        return DependencyStatus {
-            state: "error".into(),
-            installed: Some(true),
-            enabled: Some(true),
-            detail: Some("Pi's agent folder was not found.".into()),
-            browsers: Some(browsers),
-            ..plain("error")
-        };
-    };
-    let Some(cli) = surf_cli(dir) else {
-        return DependencyStatus {
-            state: "error".into(),
-            installed: Some(true),
-            enabled: Some(true),
-            detail: Some("surf was not found next to the package.".into()),
-            browsers: Some(browsers),
-            ..plain("error")
-        };
-    };
-    match probe_connection(&cli).await {
-        Ok(()) => DependencyStatus {
-            state: "ok".into(),
-            installed: Some(true),
-            enabled: Some(true),
-            path: Some(cli.to_string_lossy().into_owned()),
-            browsers: Some(browsers),
-            ..plain("ok")
-        },
-        Err(error) => DependencyStatus {
-            state: "not_connected".into(),
-            installed: Some(true),
-            enabled: Some(true),
-            path: Some(cli.to_string_lossy().into_owned()),
-            detail: Some(error),
-            browsers: Some(browsers),
-            ..plain("not_connected")
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn quick_rows_serialize_browser_and_surf_as_unknown() {
+    fn quick_rows_serialize_the_browser_as_unknown() {
         let report = DependencyReport {
             pi: plain("ok"),
             agent_browser: DependencyStatus {
@@ -349,13 +261,12 @@ mod tests {
                 ..plain("missing")
             },
             browser: plain("unknown"),
-            surf: plain("unknown"),
         };
         let value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["agentBrowser"]["state"], "ok");
         assert_eq!(value["agentBrowser"]["repair"], "reinstall");
         assert_eq!(value["browser"]["state"], "unknown");
-        assert_eq!(value["surf"]["state"], "unknown");
+        assert!(value.get("surf").is_none());
         assert_eq!(value["npm"]["install"]["oneClick"], true);
         assert_eq!(value["npm"]["install"]["method"], "download");
         assert!(value["browser"].get("browsers").is_none());

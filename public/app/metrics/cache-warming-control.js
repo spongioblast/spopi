@@ -10,7 +10,7 @@ let segmentRoot = null;
 /** @type {HTMLButtonElement[]} */
 let segmentButtons = [];
 /** @type {string} */
-let mode = "streaming";
+let mode = "idle";
 /** @type {((op: string, params?: Record<string, unknown>) => Promise<{ ok?: boolean, data?: { mode?: string } }>) | null} */
 let configCall = null;
 

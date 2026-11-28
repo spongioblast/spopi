@@ -1,12 +1,12 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.1",
   "_comment": "Locked Pi release version that spopi bundles (github.com/earendil-works/pi). Change it with `bun run bump:pi <version>`, which also fills `sha256` from the release's SHA256SUMS; see docs/PI_BUMP.md.",
   "sha256": {
-    "pi-darwin-arm64.tar.gz": "a9bf0d82d58d2a7d337f4ae4171b5fc9ebffe42509527a831364c4b65adf2cdf",
-    "pi-darwin-x64.tar.gz": "f41b26cd9a1754abe259e05a421fb33b00936779cb0783c893a6389d1bd2ee0d",
-    "pi-linux-arm64.tar.gz": "5d5711b48600756473682e86360b026b11abf7591e5d112eb411d4da2c100d9a",
-    "pi-linux-x64.tar.gz": "df870ba0e344cb7b3358d8d8f19397b8b8d225a8669784736ad68a5c2169d53b",
-    "pi-windows-arm64.zip": "9843e4241b6935a85d49b704562cdcb6fdc78a8ec643410f32b3876a87414283",
-    "pi-windows-x64.zip": "12d58a70e80b16ba9f764950b7a42bdeb07959495c0db68396cf2988c0b71af3"
+    "pi-darwin-arm64.tar.gz": "d8fd8e24c2a5054ae383d83b26f6eb6f950edf613917e434a52394f44cd4d933",
+    "pi-darwin-x64.tar.gz": "5c2df5744c7828cc8b78c5665a3a785cc073130005c711d35017c6a5c419169a",
+    "pi-linux-arm64.tar.gz": "afde641d6c5904d26960ddb4223bf563b0860cf1a0ebc443b85deff67d048753",
+    "pi-linux-x64.tar.gz": "3c7f00715eb512e165c0da8cad314d73c83b54d5bf7748be4adc618fc8357b68",
+    "pi-windows-arm64.zip": "1d573e8b02f92d3cc3d386481710144f9091a93775d211663919da9ed4c9d31d",
+    "pi-windows-x64.zip": "dbb007c8c50782de1642382fed777c60252aab080f36eef7823324c574c1f3e4"
   }
 }

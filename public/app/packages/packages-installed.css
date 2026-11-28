@@ -406,3 +406,87 @@
 .pkg-manager-btn.is-danger:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
 }
+
+.pkg-setup-badge {
+  flex-shrink: 0;
+}
+
+.pkg-detail-section {
+  margin-top: var(--space-4);
+}
+
+.pkg-setup-line,
+.pkg-config-line,
+.pkg-command,
+.pkg-setup-step-body,
+.pkg-setup-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.pkg-command {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: var(--space-1-5) var(--space-2);
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.pkg-command-name,
+.pkg-config-path,
+.pkg-setup-path {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.pkg-command-description,
+.pkg-config-path,
+.pkg-setup-path {
+  color: var(--text-muted);
+}
+
+.pkg-setup-warn,
+.pkg-config-note {
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--font-size-sm);
+}
+
+.pkg-setup-ok {
+  margin: 0;
+  color: var(--success);
+  font-size: var(--font-size-sm);
+}
+
+.pkg-setup-busy,
+.pkg-setup-result {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.pkg-setup-result[data-state="done"] {
+  color: var(--success);
+}
+
+.pkg-setup-result[data-state="failed"] {
+  color: var(--warning);
+}
+
+.pkg-setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-4);
+}
+
+.pkg-config .settings-config-textarea {
+  width: 100%;
+}

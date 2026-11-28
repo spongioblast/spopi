@@ -43,7 +43,6 @@ function iconButton(className, icon, label, onClick) {
  *   onDelete: () => void,
  *   onOpenFile: () => void,
  * }} options
- * @returns {{ destroy: () => void }}
  */
 export function mountGitEntryRow({
   row,
@@ -121,8 +120,6 @@ export function mountGitEntryRow({
       else onStage?.();
     }
   });
-
-  return { destroy() {} };
 }
 
 /** @param {unknown} entry */

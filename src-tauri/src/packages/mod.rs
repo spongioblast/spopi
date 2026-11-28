@@ -4,6 +4,8 @@
 //!
 //! Package enablement that Pi itself reads stays in settings.json.
 
+pub(crate) mod knowledge;
+pub(crate) mod surf;
 pub(crate) mod updates;
 mod updates_git;
 mod updates_npm;

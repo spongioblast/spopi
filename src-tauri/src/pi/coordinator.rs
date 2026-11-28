@@ -280,6 +280,12 @@ impl RuntimeCoordinator {
         Ok(record.target.clone())
     }
 
+    pub fn target_of_instance(&self, instance_id: &str) -> Option<RuntimeTarget> {
+        self.instances
+            .get(instance_id)
+            .map(|record| record.target.clone())
+    }
+
     pub fn bind_session_id(
         &mut self,
         temporary: &RuntimeTarget,
