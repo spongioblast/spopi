@@ -15,6 +15,7 @@
 
 ### Fixes
 
+- Looking up one chat indexes the other chats in that folder, so the next switch does not walk the folder again.
 - A long chat opens on its newest turns and older messages load as you scroll up. A jump or search fetches the batch that contains the hit. The host sends only that batch, and when the history on screen already matches Pi, the app no longer downloads Pi's full entry list again. A 58 MB chat now opens in under a second instead of 7 s, and switching back to it takes about 40 ms. A streaming reply stays near 60 fps.
 - The Files search box shows one clear button instead of two.
 - Switching back to a chat whose file has not changed no longer reads it again. Opening the app no longer runs the Windows firewall check; it runs when the Phone settings tab is shown.

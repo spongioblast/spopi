@@ -34,6 +34,11 @@ impl HostDataPlane {
             self.forget_indexed_session_path(session_id);
         }
 
+        // Keep walking after the match so every session on this pass is
+        // indexed. Returning early left later files cold, and a follow-up
+        // switch then paid for another full walk (or failed if the
+        // directory could no longer be listed).
+        let mut found = None;
         for path in self.session_files() {
             // The sidebar normally populated this cache immediately before
             // a session is selected. Reusing it avoids reparsing every
@@ -46,11 +51,14 @@ impl HostDataPlane {
             // a *different* session also hits the fast path above
             // instead of triggering another full walk.
             self.remember_indexed_session_path(summary.id.clone(), path.clone());
-            if summary.id == session_id && same_dir(workspace, Path::new(&summary.project_path)) {
-                return Ok(Some(path));
+            if found.is_none()
+                && summary.id == session_id
+                && same_dir(workspace, Path::new(&summary.project_path))
+            {
+                found = Some(path);
             }
         }
-        Ok(None)
+        Ok(found)
     }
 
     // Reads Pi's session JSONL directly: no runtime is alive for closed sessions and no RPC lists them.
