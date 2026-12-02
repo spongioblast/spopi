@@ -99,7 +99,7 @@ With nothing open, the home screen lists the vLLM, Ollama, and LM Studio servers
 
 Switch models in the middle of a session, or ask the same question again with another model from any point in the chat.
 
-**Cockpit** (`/cockpit`) shows each prompt's tokens, speed, cache hits, and time. On vLLM it adds KV cache, time to first token, queue, and prefill, which is what you watch when you tune a model on your own GPU. Settings → Usage tracks spending on cloud models.
+**Cockpit** (`/cockpit`) shows each prompt's tokens, speed, cache hits, and time. On vLLM and ninfer it adds KV cache, time to first token, queue, and prefill, which is what you watch when you tune a model on your own GPU. Settings → Usage tracks spending on cloud models.
 
 ## From your phone
 

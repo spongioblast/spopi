@@ -14,6 +14,7 @@ import { clockTime, fmtMs, fmtPct, fmtTps, translate } from "./metrics-format.js
  * }} MetricsModelInfo
  *
  * @typedef {{
+ *   decodeTps?: number,
  *   meanItlMs?: number,
  *   meanTtftMs?: number,
  *   meanQueueMs?: number,
@@ -28,6 +29,7 @@ import { clockTime, fmtMs, fmtPct, fmtTps, translate } from "./metrics-format.js
  *   out?: boolean,
  *   in?: boolean,
  *   cached?: boolean,
+ *   share?: boolean,
  *   think?: boolean,
  * }} MetricsPromptEstimated
  *
@@ -104,6 +106,8 @@ import { clockTime, fmtMs, fmtPct, fmtTps, translate } from "./metrics-format.js
  *
  * @typedef {{
  *   kvCachePct?: number,
+ *   source?: "" | "vllm" | "ninfer",
+ *   kvIncludesCache?: boolean,
  * }} MetricsServerView
  *
  * @typedef {{

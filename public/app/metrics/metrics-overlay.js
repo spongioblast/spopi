@@ -367,9 +367,28 @@ export class MetricsOverlay {
     const server = snapshot.server || {};
     const kv = Math.max(0, Math.min(100, num(server.kvCachePct)));
     const kvPeak = Math.max(0, Math.min(100, Math.max(kv, num(prompt.engine?.kvPeakPct))));
+    const kvPct = kv ? kv.toFixed(1) : "0";
+    // ninfer's page ratio includes retained history, so vLLM's in-use hot mark
+    // (above 80%) does not apply, and the label says so.
+    const kvRetained = server.kvIncludesCache === true;
     els.kvFill.style.width = `${kv}%`;
-    els.kvFill.classList.toggle("hot", kv > 80);
-    els.kvText.textContent = `${translate("metrics.kvCache", "KV cache {pct}%", { pct: kv ? kv.toFixed(1) : "0" })}${kvPeak > kv ? ` · ${translate("metrics.kvPeak", "peak {pct}%", { pct: kvPeak.toFixed(1) })}` : ""}`;
+    els.kvFill.classList.toggle("hot", !kvRetained && kv > 80);
+    const kvLabel = kvRetained
+      ? translate("metrics.kvCacheRetained", "KV cache {pct}% · with history", { pct: kvPct })
+      : translate("metrics.kvCache", "KV cache {pct}%", { pct: kvPct });
+    const kvPeakLabel =
+      kvPeak > kv
+        ? ` · ${translate("metrics.kvPeak", "peak {pct}%", { pct: kvPeak.toFixed(1) })}`
+        : "";
+    els.kvText.textContent = `${kvLabel}${kvPeakLabel}`;
+    const kvTitle = kvRetained
+      ? translate(
+          "metrics.kvCacheRetainedTitle",
+          "Occupied KV pages, including cached history from earlier prompts",
+        )
+      : "";
+    els.kvText.title = kvTitle;
+    els.kvRow.title = kvTitle;
 
     this.#renderLog(snapshot.log);
 

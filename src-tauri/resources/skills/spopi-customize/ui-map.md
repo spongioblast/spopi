@@ -207,7 +207,7 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 
 - `app/metrics/cache-warming-control.js` — Cockpit control for Pi's cacheWarming setting.
 - `app/metrics/metrics-format.js` — Formats Cockpit numbers, durations, and Pi phase names.
-- `app/metrics/metrics-model.js` — Folds pi runtime events and vLLM /metrics scrapes into one snapshot with session totals.
+- `app/metrics/metrics-model.js` — Folds pi runtime events and vLLM or ninfer /metrics scrapes into one snapshot with session totals.
 - `app/metrics/metrics-overlay-paint.js` — Creates the Cockpit's elements: the card skeleton, headline stat chips, and log rows.
 - `app/metrics/metrics-overlay-view.js` — The Cockpit's view model: snapshot shapes it reads, phase states, and log rows as plain specs.
 - `app/metrics/metrics-overlay.css` — Styles the metrics overlay and its charts.
@@ -216,8 +216,9 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/metrics/metrics-scraper.js` — Scrapes the model server's /metrics (through the host or fetch) into the metrics model.
 - `app/metrics/metrics-tool-args.js` — Turns a Pi tool call's arguments into the one-line label the Cockpit shows for it.
 - `app/metrics/metrics-turn-tracker.js` — Folds Pi runtime events into prompts, tool rows, compactions, and session token totals.
+- `app/metrics/ninfer-metrics.js` — Maps ninfer's Prometheus series onto the shared server sample.
 - `app/metrics/thinking-budget.js` — Thinking-budget presets for vllm-thinking-budget.ts (vLLM only).
-- `app/metrics/vllm-metrics.js` — Parses vLLM's Prometheus /metrics text and derives windowed rates between two scrapes.
+- `app/metrics/vllm-metrics.js` — Parses vLLM and ninfer /metrics text into one sample and derives windowed rates.
 
 ## notifications
 

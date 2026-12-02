@@ -1,4 +1,4 @@
-// ABOUTME: Folds pi runtime events and vLLM /metrics scrapes into one snapshot with session totals.
+// ABOUTME: Folds pi runtime events and vLLM or ninfer /metrics scrapes into one snapshot with session totals.
 // ABOUTME: Composes the turn tracker, scrape parser, and prompt views. This file has no DOM or fetch.
 
 import { COMPACTION_STALE_MS, compactionView, promptView } from "./metrics-prompt-view.js";

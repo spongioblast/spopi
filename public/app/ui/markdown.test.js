@@ -2,7 +2,7 @@
 // ABOUTME: Includes "renders complete markdown identically to renderMarkdown".
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n, setLocale } from "../i18n/i18n.js";
-import { renderMarkdown, renderStreamingMarkdown } from "./markdown.js";
+import { renderMarkdown, renderStreamingMarkdown, renderUserMarkdown } from "./markdown.js";
 
 beforeEach(async () => {
   document.body.innerHTML = "";
@@ -81,6 +81,26 @@ describe("renderStreamingMarkdown", () => {
 });
 
 describe("renderMarkdown", () => {
+  it("keeps snake_case and dunder names instead of turning underscores into emphasis", () => {
+    expect(renderMarkdown("use my_variable_name here")).toContain("my_variable_name");
+    expect(renderMarkdown("use my_variable_name here")).not.toContain("<em>");
+    expect(renderMarkdown("call __init__ once")).toContain("__init__");
+    expect(renderMarkdown("call __init__ once")).not.toContain("<strong>");
+    expect(renderUserMarkdown("path/to_file_name.py")).toBe("path/to_file_name.py");
+  });
+
+  it("still italicizes and bolds with asterisks, including spaced forms", () => {
+    expect(renderMarkdown("say *hello* there")).toContain("<em>hello</em>");
+    expect(renderMarkdown("say **hello** there")).toContain("<strong>hello</strong>");
+    expect(renderMarkdown("say ***hello*** there")).toContain("<strong><em>hello</em></strong>");
+  });
+
+  it("does not treat asterisks inside words or numbers as emphasis", () => {
+    expect(renderMarkdown("3*4*5")).toContain("3*4*5");
+    expect(renderMarkdown("3*4*5")).not.toContain("<em>");
+    expect(renderMarkdown("a*b*c")).toContain("a*b*c");
+  });
+
   it("renders fenced code blocks whose language contains a hyphen", () => {
     const html = renderMarkdown('```acceptance-report\n{"criteriaSatisfied": []}\n```');
 

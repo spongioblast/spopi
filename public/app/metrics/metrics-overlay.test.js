@@ -87,6 +87,39 @@ describe("cockpit for any model server", () => {
     expect(host.querySelector(".metrics-kv")?.hidden).toBe(false);
   });
 
+  it("labels ninfer KV as history and does not mark a high reading hot", async () => {
+    const text = [
+      "ninfer_requests_running 0",
+      "ninfer_device_kv_used_pages 9000",
+      "ninfer_device_kv_capacity_pages 10000",
+    ].join("\n");
+    const { host } = mountWith({ text }, { id: "qwen", baseUrl: "http://127.0.0.1:8003/v1" });
+    await vi.waitFor(() => expect(overlay.model.snapshot().health?.ok).toBe(true));
+    overlay.close();
+    overlay.open();
+    const label = host.querySelector(".metrics-bar-label");
+    expect(label?.textContent).toBe("KV cache 90.0% · with history");
+    expect(label?.title).toMatch(/cached history/);
+    expect(host.querySelector(".metrics-kv")?.title).toMatch(/cached history/);
+    expect(host.querySelector(".metrics-bar i")?.classList.contains("hot")).toBe(false);
+    expect(overlay.model.snapshot().server?.kvIncludesCache).toBe(true);
+    expect(overlay.model.snapshot().server?.source).toBe("ninfer");
+  });
+
+  it("marks a vLLM KV bar hot above 80% and keeps the in-use label", async () => {
+    const text = 'vllm:kv_cache_usage_perc{model_name="Qwen"} 0.9\nvllm:num_requests_running 1\n';
+    const { host } = mountWith({ text }, { id: "qwen", baseUrl: "http://127.0.0.1:8000/v1" });
+    await vi.waitFor(() => expect(overlay.model.snapshot().health?.ok).toBe(true));
+    overlay.close();
+    overlay.open();
+    const label = host.querySelector(".metrics-bar-label");
+    expect(label?.textContent).toBe("KV cache 90.0%");
+    expect(label?.title).toBe("");
+    expect(host.querySelector(".metrics-bar i")?.classList.contains("hot")).toBe(true);
+    expect(overlay.model.snapshot().server?.kvIncludesCache).toBe(false);
+    expect(overlay.model.snapshot().server?.source).toBe("vllm");
+  });
+
   it("shows the thinking budget only for a model with Pi's budget field", () => {
     const { host } = mountWith({ error: "x" }, { id: "claude", baseUrl: "https://api.x/v1" });
     expect(host.querySelector(".metrics-thinking")?.hidden).toBe(true);

@@ -32,12 +32,12 @@ const SCRAPE_TIMEOUT_MS = 2500;
 const EVENT_SCRAPE_MIN_MS = 2000;
 
 /**
- * The counters the Cockpit reads are vLLM's Prometheus names. A server without
- * them (LM Studio, Ollama, a cloud API) simply has no server panel.
+ * The counters the Cockpit reads are vLLM's or ninfer's Prometheus names. A
+ * server without them (LM Studio, Ollama, a cloud API) simply has no server panel.
  * @param {string} text
  */
 function hasServerMetrics(text) {
-  return /^vllm:/m.test(text);
+  return /^(vllm:|ninfer_)/m.test(text);
 }
 
 /**

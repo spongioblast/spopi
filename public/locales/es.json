@@ -1882,8 +1882,10 @@
     "noServerMetrics": "Sin métricas del servidor del modelo",
     "thinkingBudgetTitle": "Cambiar el presupuesto de tokens de razonamiento para este nivel",
     "outTitle": "tokens de salida de este prompt · {thinking} de razonamiento · {chars} caracteres de texto",
-    "tpsEstimated": "estimado como salida ÷ ventana de generación",
+    "tpsEstimated": "estimado como tokens de salida ÷ generación en streaming (del primer token al último)",
     "kvCache": "Caché KV {pct}%",
+    "kvCacheRetained": "Caché KV {pct}% · con historial",
+    "kvCacheRetainedTitle": "Páginas KV ocupadas, incluido el historial en caché de prompts anteriores",
     "kvPeak": "pico {pct}%"
   },
   "keybindings": {

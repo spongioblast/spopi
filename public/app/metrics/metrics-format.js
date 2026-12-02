@@ -47,6 +47,8 @@ export function fmtTps(value) {
 export function fmtMs(value) {
   const n = num(value);
   if (n <= 0) return "—";
+  // Rounding would paint a real sub-millisecond queue as "0 ms".
+  if (n < 0.5) return "<1 ms";
   if (n < 1000) return `${Math.round(n)} ms`;
   if (n < 60_000) return `${(n / 1000).toFixed(1)} s`;
   const minutes = Math.floor(n / 60_000);

@@ -359,19 +359,21 @@ function renderInline(text) {
   // Images (before links so ![...](...) isn't caught by link regex)
   text = text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" class="inline-image">');
 
-  // Bold + italic
-  text = text.replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>");
+  // Emphasis uses asterisks only. Underscores stay literal so snake_case,
+  // __dunder__, and _private names are not turned into italic or bold.
+  // Asterisks also skip letter/digit neighbours so 3*4*5 and a*b*c stay plain.
+  text = text.replace(
+    /(?<![\p{L}\p{N}])\*\*\*(?!\*)(.+?)\*\*\*(?![\p{L}\p{N}])/gu,
+    "<strong><em>$1</em></strong>",
+  );
+  text = text.replace(
+    /(?<![\p{L}\p{N}])\*\*(?!\*)(.+?)\*\*(?![\p{L}\p{N}])/gu,
+    "<strong>$1</strong>",
+  );
+  text = text.replace(/(?<![\p{L}\p{N}*])\*(?!\*)(.+?)(?<!\*)\*(?![\p{L}\p{N}*])/gu, "<em>$1</em>");
 
-  // Bold
-  text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
-
-  // Italic
-  text = text.replace(/\*(.+?)\*/g, "<em>$1</em>");
-  text = text.replace(/_(.+?)_/g, "<em>$1</em>");
-
-  // Strikethrough
-  text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
+  // Strikethrough (same: not inside a word)
+  text = text.replace(/(?<![\p{L}\p{N}])~~(?!~)(.+?)~~(?![\p{L}\p{N}])/gu, "<del>$1</del>");
 
   // Links
   text = text.replace(

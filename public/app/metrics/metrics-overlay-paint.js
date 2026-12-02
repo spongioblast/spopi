@@ -4,7 +4,7 @@
 import { copyText } from "../ui/clipboard.js";
 import { formatShortCount, formatUsd } from "../ui/formatters.js";
 import { cacheWarmingControl, cacheWarmingSegments } from "./cache-warming-control.js";
-import { clockTime, fmtMs, fmtTps, translate } from "./metrics-format.js";
+import { clockTime, fmtMs, fmtTps, num, translate } from "./metrics-format.js";
 import { cacheSharePct } from "./metrics-model.js";
 
 /**
@@ -196,16 +196,17 @@ export function statChips(snapshot, { docked, serverLive }) {
   )}${prompt.cost ? ` · ${formatUsd(prompt.cost, 4)}` : ""}`;
   const chipPrompt = chip("prompt", count(prompt.inputTokens, est.in));
   chipPrompt.title = translate("metrics.promptTitle", "prompt tokens");
-  // Same honesty rule as the counts: without engine counters the rate is the
-  // client-side estimate (out / generation window), so it is marked as one.
-  const tpsEstimated = !prompt.engine && (decodeTps || 0) > 0;
+  // Decode-time counters (vLLM) exclude queue, prefill, and TTFT. Anything else
+  // is Pi's output over the streamed gap, which excludes those too, and is marked.
+  const fromDecodeCounters = (engine.decodeTps || 0) > 0;
+  const tpsEstimated = !fromDecodeCounters && (decodeTps || 0) > 0;
   const chipTps = chip("tok/s", `${tpsEstimated ? "≈" : ""}${fmtTps(decodeTps)}`, "accent");
   chipTps.title = translate(
     "metrics.tpsTitle",
     "per-request output throughput · excludes queue, prefill and TTFT",
   );
   if (tpsEstimated)
-    chipTps.title = `${chipTps.title} · ${translate("metrics.tpsEstimated", "estimated from output ÷ generation window")}`;
+    chipTps.title = `${chipTps.title} · ${translate("metrics.tpsEstimated", "estimated from output tokens ÷ streamed generation (first token to last)")}`;
   const chipTpot = chip("TPOT", fmtMs(engine.meanItlMs || rates.meanItlMs));
   chipTpot.title = translate(
     "metrics.tpotTitle",
@@ -220,7 +221,9 @@ export function statChips(snapshot, { docked, serverLive }) {
   chipQueue.title = translate("metrics.queueTitle", "waiting for KV blocks or the scheduler");
   const chipPrefill = chip("prefill", fmtMs(engine.meanPrefillMs || rates.meanPrefillMs));
   chipPrefill.title = translate("metrics.prefillTitle", "prompt processing time");
-  const acceptLen = engine.tokensPerStep || rates.tokensPerStep || 0;
+  // A prompt that saw the engine reports its own draft rounds. Zero rounds is
+  // empty, not the window's iteration-tokens figure and not 1.00.
+  const acceptLen = prompt.engine ? num(engine.tokensPerStep) : num(rates.tokensPerStep);
   const chipAccept = chip(
     "accept len",
     acceptLen >= 1 ? acceptLen.toFixed(2) : "—",
@@ -231,9 +234,11 @@ export function statChips(snapshot, { docked, serverLive }) {
     "accepted tokens per step, including the guaranteed token (MTP speculation)",
   );
   const session = snapshot.session || {};
+  const promptShare = Math.round(num(prompt.cacheSharePct));
+  const sessionShare = Math.round(cacheSharePct(session.input, session.cacheRead));
   const chipCache = chip(
     translate("metrics.cacheHit", "Cache hit"),
-    `${Math.round(prompt.cacheSharePct || 0)}% · ${Math.round(cacheSharePct(session.input, session.cacheRead))}%`,
+    `${est.share ? "≈" : ""}${promptShare}% · ${sessionShare}%`,
   );
   const chipSession = chip("session", formatShortCount(session.tokens || 0));
   chipSession.title = translate("metrics.sessionTitle", "output tokens generated this session");

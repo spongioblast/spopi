@@ -1,5 +1,7 @@
-// ABOUTME: Parses vLLM's Prometheus /metrics text and derives windowed rates between two scrapes.
-// ABOUTME: Pure functions over counters; turns, prompts, and fetching live elsewhere.
+// ABOUTME: Parses vLLM and ninfer /metrics text into one sample and derives windowed rates.
+// ABOUTME: Ninfer's series names live in ninfer-metrics.js; turns and fetching live elsewhere.
+
+import { readNinferMetric } from "./ninfer-metrics.js";
 
 /**
  * @typedef {{
@@ -34,6 +36,8 @@
  *   specDraftTokens: number,
  *   specAcceptedTokens: number,
  *   waitingByReason?: Record<string, number>,
+ *   source: "" | "vllm" | "ninfer",
+ *   kvIncludesCache: boolean,
  * }} VllmServerSample
  *
  * @typedef {{
@@ -103,6 +107,8 @@ const EMPTY_SERVER = Object.freeze({
   specDrafts: 0,
   specDraftTokens: 0,
   specAcceptedTokens: 0,
+  source: "",
+  kvIncludesCache: false,
 });
 
 /** @type {Readonly<ServerRates>} */
@@ -139,8 +145,32 @@ function parseLabels(source) {
 }
 
 /**
+ * Which server wrote this body. A `vllm:` sample wins over `ninfer_` so the
+ * two families never share one sample. Comment lines do not count.
+ *
+ * @param {string} text
+ * @returns {"" | "vllm" | "ninfer"}
+ */
+function metricFamily(text) {
+  let ninfer = false;
+  for (const line of text.split("\n")) {
+    if (!line || line.charCodeAt(0) === 35 /* # */) continue;
+    const cut = line.lastIndexOf(" ");
+    if (cut <= 0) continue;
+    const key = line.slice(0, cut);
+    const brace = key.indexOf("{");
+    const base = brace < 0 ? key : key.slice(0, brace);
+    if (base.startsWith("vllm:")) return "vllm";
+    if (base.startsWith("ninfer_")) ninfer = true;
+  }
+  return ninfer ? "ninfer" : "";
+}
+
+/**
  * Prometheus text -> flat counters. `_created` series carry unix timestamps
- * and would poison every delta, so they are skipped explicitly.
+ * and would poison every delta, so they are skipped, as are histogram
+ * `_bucket` rows. One body keeps one family: any `vllm:` sample drops the
+ * ninfer lines. A counter the chosen family does not publish stays empty.
  *
  * @param {unknown} text
  * @returns {VllmServerSample}
@@ -149,6 +179,11 @@ export function parseVllmMetrics(text) {
   /** @type {VllmServerSample} */
   const server = { ...EMPTY_SERVER, waitingByReason: {} };
   if (typeof text !== "string" || !text) return server;
+  const family = metricFamily(text);
+  server.source = family;
+  if (!family) return server;
+  /** @type {import("./ninfer-metrics.js").NinferKvPages} */
+  const ninferKv = { used: 0, capacity: 0, seen: false };
   for (const line of text.split("\n")) {
     if (!line || line.charCodeAt(0) === 35 /* # */) continue;
     const cut = line.lastIndexOf(" ");
@@ -158,7 +193,13 @@ export function parseVllmMetrics(text) {
     if (!Number.isFinite(value)) continue;
     const brace = key.indexOf("{");
     const base = brace < 0 ? key : key.slice(0, brace);
-    if (base.endsWith("_created") || !base.startsWith("vllm:")) continue;
+    if (base.endsWith("_created") || base.endsWith("_bucket")) continue;
+    if (family === "ninfer") {
+      if (!base.startsWith("ninfer_")) continue;
+      readNinferMetric(server, base.slice("ninfer_".length), value, ninferKv);
+      continue;
+    }
+    if (!base.startsWith("vllm:")) continue;
     const name = base.slice("vllm:".length);
     const labels = brace < 0 ? null : parseLabels(key.slice(brace + 1, key.lastIndexOf("}")));
     switch (name) {
@@ -251,6 +292,12 @@ export function parseVllmMetrics(text) {
       default:
         break;
     }
+  }
+  if (family === "ninfer" && ninferKv.seen) {
+    server.kvCachePct =
+      ninferKv.capacity > 0 ? Math.round((ninferKv.used / ninferKv.capacity) * 1000) / 10 : 0;
+    // Occupied pages include retained history, unlike vLLM's in-use gauge.
+    server.kvIncludesCache = true;
   }
   return server;
 }

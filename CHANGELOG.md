@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.6
+
+### Features
+
+- The Cockpit reads ninfer's /metrics too: KV use, prompt cache share, time to first token, queue time, and draft acceptance.
+
+### Fixes
+
+- Chat markdown no longer turns underscores into italic or bold, so `snake_case`, `__init__`, and similar names stay as typed. Bold and italic use `*` / `**`. Asterisks next to letters or digits (such as `3*4*5`) stay plain too.
+- While a prompt is still running, cache share is cached tokens over the full prompt, marked as an estimate, instead of treating that full count as uncached input.
+- Accept length stays empty when the prompt drafted nothing, instead of showing 1.00.
+- Tokens per second shows once two tokens have streamed, and a rate that is not the engine's decode time is marked as an estimate.
+- A queue under half a millisecond shows as under 1 ms instead of 0 ms.
+
 ## 0.7.5
 
 ### Features

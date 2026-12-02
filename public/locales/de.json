@@ -1882,8 +1882,10 @@
     "noServerMetrics": "Keine Metriken vom Modellserver",
     "thinkingBudgetTitle": "Denk-Token-Budget für diese Denkstufe durchschalten",
     "outTitle": "Ausgabe-Tokens dieses Prompts · {thinking} Denken · {chars} Textzeichen",
-    "tpsEstimated": "geschätzt aus Ausgabe ÷ Erzeugungsfenster",
+    "tpsEstimated": "geschätzt aus Ausgabetokens ÷ gestreamter Erzeugung (erstes bis letztes Token)",
     "kvCache": "KV-Cache {pct}%",
+    "kvCacheRetained": "KV-Cache {pct}% · mit Verlauf",
+    "kvCacheRetainedTitle": "Belegte KV-Seiten, einschließlich des zwischengespeicherten Verlaufs früherer Prompts",
     "kvPeak": "Spitze {pct}%"
   },
   "keybindings": {

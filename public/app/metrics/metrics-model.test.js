@@ -1,6 +1,7 @@
 // ABOUTME: Tests vLLM metrics parsing.
 // ABOUTME: Includes "reads the fields the overlay shows".
 import { describe, expect, it } from "vitest";
+import { fmtMs } from "./metrics-format.js";
 import {
   cacheSharePct,
   createMetricsModel,
@@ -9,6 +10,8 @@ import {
   parseVllmMetrics,
   summarizeToolArgs,
 } from "./metrics-model.js";
+import { statChips } from "./metrics-overlay-paint.js";
+import { logRowSpecs } from "./metrics-overlay-view.js";
 
 const SAMPLE = [
   "# HELP vllm:num_requests_running Number of running requests",
@@ -52,6 +55,8 @@ describe("vLLM metrics parsing", () => {
     expect(server.prefixHits).toBe(90);
     expect(server.specAcceptedTokens).toBe(150);
     expect(server.notAField).toBeUndefined();
+    expect(server.source).toBe("vllm");
+    expect(server.kvIncludesCache).toBe(false);
   });
 
   it("ignores _created timestamp series, which would poison every delta", () => {
@@ -74,6 +79,193 @@ describe("vLLM metrics parsing", () => {
       expect(() => parseVllmMetrics(input)).not.toThrow();
       expect(parseVllmMetrics(input).running).toBe(0);
     }
+  });
+});
+
+/** Trimmed from a real ninfer `/metrics` scrape after a few requests. */
+const NINFER_SAMPLE = [
+  "# HELP ninfer_prompt_tokens_total Full input tokens counted once on initial binding.",
+  'ninfer_model_info{model_name="Qwen/Qwen3.8-Flash-Next",speculative_backend="mtp"} 1',
+  "ninfer_requests_running 0",
+  "ninfer_requests_waiting 0",
+  "ninfer_prompt_tokens_total 46409",
+  "ninfer_prompt_tokens_cached_total 27759",
+  "ninfer_prefill_tokens_total 18650",
+  "ninfer_generation_tokens_total 487",
+  "ninfer_decode_tokens_total 482",
+  "ninfer_preemptions_total 0",
+  "ninfer_spec_decode_rounds_total 72",
+  "ninfer_spec_decode_draft_tokens_total 672",
+  "ninfer_spec_decode_accepted_tokens_total 424",
+  "ninfer_device_kv_used_pages 312",
+  "ninfer_device_kv_capacity_pages 11666",
+  "ninfer_time_to_first_token_seconds_sum 2.306",
+  "ninfer_time_to_first_token_seconds_count 5",
+  'ninfer_time_to_first_token_seconds_bucket{le="0.1"} 1',
+  "ninfer_request_queue_seconds_sum 0.0016834",
+  "ninfer_request_queue_seconds_count 5",
+  'ninfer_request_queue_seconds_bucket{le="+Inf"} 5',
+  "ninfer_generation_tokens_created 1796074582.333",
+  "ninfer_request_duration_seconds_sum 3.4846606",
+  "ninfer_request_duration_seconds_count 5",
+].join("\n");
+
+describe("ninfer metrics parsing", () => {
+  it("maps ninfer counters onto the same sample fields", () => {
+    const server = parseVllmMetrics(NINFER_SAMPLE);
+    expect(server.running).toBe(0);
+    expect(server.waiting).toBe(0);
+    expect(server.kvCachePct).toBeCloseTo(2.7, 5);
+    expect(server.preemptions).toBe(0);
+    expect(server.generationTokens).toBe(487);
+    expect(server.promptTokens).toBe(46409);
+    expect(server.promptCached).toBe(27759);
+    expect(server.promptCompute).toBe(18650);
+    expect(server.specDrafts).toBe(72);
+    expect(server.specDraftTokens).toBe(672);
+    expect(server.specAcceptedTokens).toBe(424);
+    expect(server.ttftSum).toBeCloseTo(2.306, 6);
+    expect(server.ttftCount).toBe(5);
+    expect(server.requestQueueTimeSum).toBeCloseTo(0.0016834, 7);
+    expect(server.requestQueueTimeCount).toBe(5);
+    expect(server.waitingCapacity).toBe(0);
+    expect(server.waitingDeferred).toBe(0);
+    expect(server.waitingByReason).toEqual({});
+    expect(server.promptCacheHit).toBe(0);
+    expect(server.prefixQueries).toBe(0);
+    expect(server.prefixHits).toBe(0);
+    expect(server.mmQueries).toBe(0);
+    expect(server.mmHits).toBe(0);
+    expect(server.itlSum).toBe(0);
+    expect(server.itlCount).toBe(0);
+    expect(server.requestDecodeTimeSum).toBe(0);
+    expect(server.requestPrefillTimeSum).toBe(0);
+    expect(server.requestPrefillTimeCount).toBe(0);
+    expect(server.requestGenerationTokensSum).toBe(0);
+    expect(server.iterationTokensSum).toBe(0);
+    expect(server.iterationTokensCount).toBe(0);
+    expect(server.source).toBe("ninfer");
+    expect(server.kvIncludesCache).toBe(true);
+  });
+
+  it("leaves kvCachePct at 0 when ninfer reports no KV pages", () => {
+    const text = NINFER_SAMPLE.replace("ninfer_device_kv_used_pages 312\n", "").replace(
+      "ninfer_device_kv_capacity_pages 11666\n",
+      "",
+    );
+    expect(parseVllmMetrics(text).kvCachePct).toBe(0);
+    expect(parseVllmMetrics(text).source).toBe("ninfer");
+    expect(parseVllmMetrics(text).kvIncludesCache).toBe(false);
+    expect(parseVllmMetrics(text).generationTokens).toBe(487);
+    expect(parseVllmMetrics("ninfer_device_kv_used_pages 312\n").kvCachePct).toBe(0);
+    expect(
+      parseVllmMetrics("ninfer_device_kv_used_pages 312\nninfer_device_kv_capacity_pages 0\n")
+        .kvCachePct,
+    ).toBe(0);
+  });
+
+  it("keeps vLLM and ignores ninfer lines when both families are present", () => {
+    const server = parseVllmMetrics(
+      [
+        "ninfer_requests_running 4",
+        "ninfer_generation_tokens_total 50",
+        "ninfer_device_kv_used_pages 9000",
+        "ninfer_device_kv_capacity_pages 10000",
+        'vllm:kv_cache_usage_perc{model_name="Qwen"} 0.312',
+        "vllm:num_requests_running 2",
+      ].join("\n"),
+    );
+    expect(server.source).toBe("vllm");
+    expect(server.kvIncludesCache).toBe(false);
+    expect(server.kvCachePct).toBeCloseTo(31.2, 5);
+    expect(server.running).toBe(2);
+    expect(server.generationTokens).toBe(0);
+  });
+
+  it("does not treat a vLLM help line as a vLLM sample", () => {
+    const server = parseVllmMetrics(
+      "# HELP vllm:kv_cache_usage_perc Fraction of used blocks\nninfer_requests_running 3\nninfer_generation_tokens_total 9\n",
+    );
+    expect(server.source).toBe("ninfer");
+    expect(server.running).toBe(3);
+    expect(server.generationTokens).toBe(9);
+  });
+
+  it("ignores ninfer _created timestamps and histogram buckets", () => {
+    expect(parseVllmMetrics("ninfer_generation_tokens_created 1.79e9\n").generationTokens).toBe(0);
+    expect(parseVllmMetrics('ninfer_time_to_first_token_seconds_bucket{le="1"} 99\n').ttftSum).toBe(
+      0,
+    );
+    const server = parseVllmMetrics(NINFER_SAMPLE);
+    expect(server.generationTokens).toBe(487);
+    expect(server.ttftSum).toBeCloseTo(2.306, 6);
+    expect(server.requestQueueTimeSum).toBeCloseTo(0.0016834, 7);
+  });
+
+  it("derives windowed rates from ninfer counter deltas", () => {
+    const previous = parseVllmMetrics(NINFER_SAMPLE);
+    const next = parseVllmMetrics(
+      NINFER_SAMPLE.replace(
+        "ninfer_generation_tokens_total 487",
+        "ninfer_generation_tokens_total 517",
+      )
+        .replace("ninfer_prompt_tokens_total 46409", "ninfer_prompt_tokens_total 47409")
+        .replace(
+          "ninfer_prompt_tokens_cached_total 27759",
+          "ninfer_prompt_tokens_cached_total 28159",
+        )
+        .replace("ninfer_prefill_tokens_total 18650", "ninfer_prefill_tokens_total 19250")
+        .replace("ninfer_spec_decode_rounds_total 72", "ninfer_spec_decode_rounds_total 82")
+        .replace(
+          "ninfer_spec_decode_draft_tokens_total 672",
+          "ninfer_spec_decode_draft_tokens_total 752",
+        )
+        .replace(
+          "ninfer_spec_decode_accepted_tokens_total 424",
+          "ninfer_spec_decode_accepted_tokens_total 474",
+        )
+        .replace(
+          "ninfer_time_to_first_token_seconds_sum 2.306",
+          "ninfer_time_to_first_token_seconds_sum 2.706",
+        )
+        .replace(
+          "ninfer_time_to_first_token_seconds_count 5",
+          "ninfer_time_to_first_token_seconds_count 7",
+        )
+        .replace(
+          "ninfer_request_queue_seconds_sum 0.0016834",
+          "ninfer_request_queue_seconds_sum 0.0216834",
+        )
+        .replace("ninfer_request_queue_seconds_count 5", "ninfer_request_queue_seconds_count 9"),
+    );
+    const rates = deriveServerRates(previous, next, 2000);
+    expect(rates.tokensPerDraft).toBeCloseTo(5, 6);
+    expect(rates.specAcceptPct).toBeCloseTo(62.5, 6);
+    expect(rates.cacheHitPct).toBeCloseTo(40, 6);
+    expect(rates.meanTtftMs).toBeCloseTo(200, 6);
+    expect(rates.meanQueueMs).toBeCloseTo(5, 6);
+    expect(rates.decodeFromCounters).toBe(false);
+    expect(rates.decodeTps).toBeCloseTo(15, 6);
+    expect(rates.prefillTps).toBeCloseTo(300, 6);
+    expect(rates.meanItlMs).toBe(0);
+    expect(rates.prefixHitPct).toBe(0);
+    expect(rates.meanPrefillMs).toBe(0);
+    expect(rates.tokensPerStep).toBe(0);
+  });
+
+  it("ignores unrelated ninfer series", () => {
+    const text = [
+      "# HELP ninfer_constraint_requests_total Settled constrained requests by language completion.",
+      'ninfer_constraint_requests_total{outcome="terminated"} 0',
+      'ninfer_constraint_cache_total{result="hit"} 3',
+      "ninfer_constraint_prepare_seconds_total 1.5",
+    ].join("\n");
+    expect(() => parseVllmMetrics(text)).not.toThrow();
+    const server = parseVllmMetrics(text);
+    expect(server.running).toBe(0);
+    expect(server.promptTokens).toBe(0);
+    expect(server.kvCachePct).toBe(0);
+    expect(server.generationTokens).toBe(0);
   });
 });
 
@@ -479,6 +671,13 @@ describe("per-prompt engine stats", () => {
     expect(prompt.engine.specAcceptPct).toBeCloseTo(60, 1);
     expect(prompt.engine.tokensPerStep).toBeCloseTo(2.8, 2);
     expect(prompt.outputTokens).toBe(500);
+    const tok = chipText(
+      statChips(model.snapshot(2100), { docked: true, serverLive: true }),
+      "tok/s",
+    );
+    // Decode-time counters win over the client rate (500 tok/s over the 1 s gap).
+    expect(tok.value).toBe("125");
+    expect(tok.title).not.toContain("streamed generation");
   });
 
   it("ignores counters scraped while no prompt was running", () => {
@@ -602,6 +801,9 @@ describe("pi's real streaming protocol (usage only arrives at message_end)", () 
     expect(live.decodeTps).toBeCloseTo(125, 1);
     expect(live.estimated.out).toBe(true);
     expect(live.estimated.think).toBe(true);
+    // vLLM prompt_tokens_total includes cached tokens, same as ninfer.
+    expect(live.cacheSharePct).toBeCloseTo((87000 / 88000) * 100, 5);
+    expect(live.estimated.share).toBe(true);
 
     model.recordServerScrape(
       engineText({ gen: 400, decode: 3.2, promptTokens: 88000, promptCached: 87000 }),
@@ -630,6 +832,8 @@ describe("pi's real streaming protocol (usage only arrives at message_end)", () 
     expect(done.reasoningTokens).toBe(260);
     expect(done.cost).toBeCloseTo(0.0021, 6);
     expect(done.estimated.out).toBe(false);
+    expect(done.estimated.share).toBe(false);
+    expect(done.cacheSharePct).toBeCloseTo((90000 / (91000 + 90000)) * 100, 5);
     expect(done.decodeTps).toBeCloseTo(125, 1);
   });
 });
@@ -876,5 +1080,184 @@ describe("cacheSharePct", () => {
     expect(cacheSharePct(200, 800)).toBe(80);
     expect(cacheSharePct(0, 0)).toBe(0);
     expect(cacheSharePct(0, 100)).toBe(100);
+  });
+});
+
+describe("fmtMs", () => {
+  it("paints a sub-millisecond duration as under 1 ms and keeps a true zero empty", () => {
+    expect(fmtMs(0)).toBe("—");
+    expect(fmtMs(0.3)).toBe("<1 ms");
+    expect(fmtMs(0.49)).toBe("<1 ms");
+    expect(fmtMs(0.5)).toBe("1 ms");
+    expect(fmtMs(5.4)).toBe("5 ms");
+    expect(fmtMs(11.3)).toBe("11 ms");
+  });
+});
+
+/**
+ * @param {HTMLElement[]} chips
+ * @param {string} label
+ */
+function chipText(chips, label) {
+  const found = chips.find((element) => element.querySelector("b")?.textContent === label);
+  return { value: found?.querySelector("span")?.textContent ?? "", title: found?.title ?? "" };
+}
+
+/**
+ * @param {Record<string, number>} [fields]
+ */
+function ninferText(fields = {}) {
+  const values = {
+    requests_running: 0,
+    generation_tokens_total: 0,
+    prompt_tokens_total: 0,
+    prompt_tokens_cached_total: 0,
+    prefill_tokens_total: 0,
+    spec_decode_rounds_total: 0,
+    spec_decode_draft_tokens_total: 0,
+    spec_decode_accepted_tokens_total: 0,
+    time_to_first_token_seconds_sum: 0,
+    time_to_first_token_seconds_count: 0,
+    request_queue_seconds_sum: 0,
+    request_queue_seconds_count: 0,
+    device_kv_used_pages: 0,
+    device_kv_capacity_pages: 0,
+    ...fields,
+  };
+  return Object.entries(values)
+    .map(([name, value]) => `ninfer_${name} ${value}`)
+    .join("\n");
+}
+
+describe("ninfer prompt chips", () => {
+  it("paints two scrapes around a prompt, then Pi's usage", () => {
+    const model = createMetricsModel();
+    model.onRuntimeEvent({ type: "agent_start" }, 1000);
+    model.recordServerScrape(
+      ninferText({
+        spec_decode_rounds_total: 10,
+        spec_decode_draft_tokens_total: 20,
+        spec_decode_accepted_tokens_total: 8,
+        device_kv_used_pages: 2277,
+        device_kv_capacity_pages: 11666,
+      }),
+      { at: 1000 },
+    );
+    model.onRuntimeEvent(
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "a" } },
+      1300,
+    );
+    model.onRuntimeEvent(
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "b" } },
+      1545,
+    );
+    model.recordServerScrape(
+      ninferText({
+        requests_running: 1,
+        generation_tokens_total: 79,
+        prompt_tokens_total: 388,
+        prompt_tokens_cached_total: 381,
+        prefill_tokens_total: 7,
+        spec_decode_rounds_total: 34,
+        spec_decode_draft_tokens_total: 81,
+        spec_decode_accepted_tokens_total: 67,
+        time_to_first_token_seconds_sum: 0.317,
+        time_to_first_token_seconds_count: 1,
+        request_queue_seconds_sum: 0.0003,
+        request_queue_seconds_count: 1,
+        device_kv_used_pages: 2260,
+        device_kv_capacity_pages: 11666,
+      }),
+      { at: 1600 },
+    );
+
+    const liveSnap = model.snapshot(1700);
+    expect(liveSnap.server?.source).toBe("ninfer");
+    expect(liveSnap.server?.kvIncludesCache).toBe(true);
+    expect(liveSnap.server?.kvCachePct).toBeCloseTo(19.4, 1);
+    expect(liveSnap.prompt?.cacheSharePct).toBeCloseTo((381 / 388) * 100, 5);
+    expect(liveSnap.prompt?.estimated?.share).toBe(true);
+    expect(liveSnap.prompt?.engine?.tokensPerStep).toBeCloseTo(1 + 59 / 24, 5);
+    expect(liveSnap.prompt?.engine?.specAcceptPct).toBeCloseTo((59 / 61) * 100, 5);
+    expect(liveSnap.prompt?.clientTps).toBeCloseTo(79 / 0.245, 1);
+
+    const live = statChips(liveSnap, { docked: true, serverLive: true });
+    expect(chipText(live, "out").value).toBe("≈79");
+    expect(chipText(live, "prompt").value).toBe("≈388");
+    expect(chipText(live, "Cache hit").value).toBe("≈98% · 0%");
+    const liveTps = chipText(live, "tok/s");
+    expect(liveTps.value).toBe("≈322");
+    expect(liveTps.title).toContain("streamed generation");
+    expect(liveTps.title).toContain("excludes queue, prefill and TTFT");
+    expect(chipText(live, "accept len").value).toBe("3.46");
+    expect(chipText(live, "queue").value).toBe("<1 ms");
+    expect(chipText(live, "TTFT").value).toBe("317 ms");
+    expect(chipText(live, "prefill").value).toBe("—");
+    expect(chipText(live, "TPOT").value).toBe("—");
+    const liveRow = logRowSpecs(liveSnap.log || []).find((row) => row.kind === "prompt");
+    expect(liveRow?.title).toContain("spec accept 97%");
+
+    model.onRuntimeEvent(
+      {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 7, output: 79, cacheRead: 381, reasoning: 0, cost: { total: 0 } },
+        },
+      },
+      1800,
+    );
+    const settledSnap = model.snapshot(1900);
+    expect(settledSnap.prompt?.estimated?.share).toBe(false);
+    expect(settledSnap.prompt?.cacheSharePct).toBeCloseTo((381 / 388) * 100, 5);
+    const settled = statChips(settledSnap, { docked: true, serverLive: true });
+    expect(chipText(settled, "Cache hit").value).toBe("98% · 98%");
+    expect(chipText(settled, "out").value).toBe("79");
+    expect(chipText(settled, "prompt").value).toBe("7");
+    expect(chipText(settled, "tok/s").value).toBe("≈322");
+    expect(chipText(settled, "accept len").value).toBe("3.46");
+  });
+
+  it("leaves accept length and spec accept empty when the prompt drafted nothing", () => {
+    const model = createMetricsModel();
+    model.onRuntimeEvent({ type: "agent_start" }, 1000);
+    model.recordServerScrape(engineText(), { at: 1000 });
+    model.recordServerScrape(
+      [
+        engineText({
+          gen: 10,
+          promptTokens: 100,
+          ttftSum: 0.1,
+          ttftCount: 1,
+          queueTime: 0.01,
+          queueCount: 1,
+        }),
+        'vllm:iteration_tokens_total_sum{engine="0",model_name="Qwen"} 70',
+        'vllm:iteration_tokens_total_count{engine="0",model_name="Qwen"} 10',
+      ].join("\n"),
+      { at: 1500 },
+    );
+    const snap = model.snapshot(1600);
+    expect(snap.rates.tokensPerStep).toBeCloseTo(7, 5);
+    expect(snap.prompt?.engine?.tokensPerStep).toBe(0);
+    expect(snap.prompt?.engine?.specAcceptPct).toBe(0);
+    const chips = statChips(snap, { docked: true, serverLive: true });
+    expect(chipText(chips, "accept len").value).toBe("—");
+    const row = logRowSpecs(snap.log || []).find((item) => item.kind === "prompt");
+    expect(row?.title || "").not.toContain("spec accept");
+    expect(row?.copy || "").not.toContain("accept len");
+  });
+
+  it("leaves tok/s empty until two streamed deltas have a gap", () => {
+    const model = createMetricsModel();
+    model.onRuntimeEvent({ type: "agent_start" }, 1000);
+    model.recordServerScrape(ninferText(), { at: 1000 });
+    model.onRuntimeEvent(
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "a" } },
+      1200,
+    );
+    model.recordServerScrape(ninferText({ generation_tokens_total: 8 }), { at: 1300 });
+    const chips = statChips(model.snapshot(1400), { docked: true, serverLive: true });
+    expect(chipText(chips, "tok/s").value).toBe("—");
   });
 });

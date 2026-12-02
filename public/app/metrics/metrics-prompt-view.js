@@ -26,6 +26,7 @@ import { ratio } from "./vllm-metrics.js";
  *   out: boolean,
  *   in: boolean,
  *   cached: boolean,
+ *   share: boolean,
  *   think: boolean,
  * }} PromptEstimatedFlags
  *
@@ -83,7 +84,9 @@ const PROMPT_TOOLS_LIMIT = 40;
 export const COMPACTION_STALE_MS = 120_000;
 
 /**
- * Pi `usage.input` excludes cached tokens; share is cache / (input + cache).
+ * Pi `usage.input` excludes cached tokens, so share is cache / (input + cache).
+ * Engine `prompt_tokens` counters (vLLM and ninfer) are the full prompt, cached
+ * tokens included, so that formula is only for Pi's split.
  *
  * @param {unknown} [inputTokens]
  * @param {unknown} [cacheReadTokens]
@@ -95,6 +98,21 @@ export function cacheSharePct(inputTokens = 0, cacheReadTokens = 0) {
   const total = input + cacheRead;
   if (total <= 0 || cacheRead <= 0) return 0;
   return Math.min(100, Math.max(0, (cacheRead / total) * 100));
+}
+
+/**
+ * Share while the prompt is still estimated: cached / full prompt.
+ * `promptTokens` already includes the cached tokens.
+ *
+ * @param {unknown} [promptTokens]
+ * @param {unknown} [cachedTokens]
+ * @returns {number}
+ */
+function fullPromptShare(promptTokens = 0, cachedTokens = 0) {
+  const prompt = Number(promptTokens) || 0;
+  const cached = Number(cachedTokens) || 0;
+  if (prompt <= 0 || cached <= 0) return 0;
+  return Math.min(100, Math.max(0, (cached / prompt) * 100));
 }
 
 /**
@@ -113,8 +131,10 @@ function engineView(stats) {
     meanTtftMs: stats.ttftCount > 0 ? (stats.ttftSum / stats.ttftCount) * 1000 : 0,
     meanQueueMs: stats.queueCount > 0 ? (stats.queueTime / stats.queueCount) * 1000 : 0,
     meanPrefillMs: stats.prefillCount > 0 ? (stats.prefillTime / stats.prefillCount) * 1000 : 0,
-    specAcceptPct: ratio(stats.accepted, stats.draftTokens) * 100,
-    tokensPerStep: ratio(stats.accepted, stats.drafts) + 1,
+    specAcceptPct: stats.draftTokens > 0 ? ratio(stats.accepted, stats.draftTokens) * 100 : 0,
+    // Mean acceptance length is 1 + accepted/rounds. With no new rounds the
+    // +1 is not a measurement, so the chip stays empty.
+    tokensPerStep: stats.drafts > 0 ? ratio(stats.accepted, stats.drafts) + 1 : 0,
     genTokens: stats.genTokens,
     kvPeakPct: stats.kvPeak,
   };
@@ -151,9 +171,15 @@ export function promptView(source, at, isActive) {
     out: !usage && Boolean(stats?.genTokens),
     in: !usage && Boolean(stats?.promptTokens),
     cached: !usage && Boolean(stats?.promptCached),
+    // The percent is estimated until Pi's usage replaces the engine counters.
+    share: !usage && Boolean(stats?.promptTokens || stats?.promptCached),
     think: !usage && Boolean(source.thinkingChars),
   };
-  const clientTps = genMs > 400 ? output / (genMs / 1000) : 0;
+  // Two streamed deltas with a real gap. One delta has first === last, so
+  // genMs is 0 and the chip stays empty. The 400 ms floor hid short replies.
+  const clientTps =
+    (source.deltas || 0) >= 2 && genMs > 0 && output > 0 ? output / (genMs / 1000) : 0;
+  const fromDecodeCounters = (engine?.decodeTps || 0) > 0;
   return {
     id: source.id || 0,
     startedAt: source.startedAt,
@@ -164,8 +190,8 @@ export function promptView(source, at, isActive) {
     genMs,
     inputTokens: input,
     cacheReadTokens: cacheRead,
-    promptTotalTokens: input + cacheRead,
-    cacheSharePct: cacheSharePct(input, cacheRead),
+    promptTotalTokens: usage ? input + cacheRead : input,
+    cacheSharePct: usage ? cacheSharePct(input, cacheRead) : fullPromptShare(input, cacheRead),
     outputTokens: output,
     reasoningTokens: reasoning,
     cost: Number(usage?.cost?.total) || 0,
@@ -178,8 +204,9 @@ export function promptView(source, at, isActive) {
     retries: source.retries || 0,
     clientTps,
     engine,
-    // Engine truth when the overlay saw the turn, else the client estimate.
-    decodeTps: engine?.decodeTps || clientTps,
+    // Decode-time counters when the engine published them (vLLM). Otherwise
+    // Pi's output over the streamed gap. ninfer leaves decode time at 0.
+    decodeTps: fromDecodeCounters && engine ? engine.decodeTps : clientTps,
     callOutputs: [...(source.callOutputs || [])],
     tools: (source.tools || []).slice(-PROMPT_TOOLS_LIMIT).map((tool) => ({
       ...tool,

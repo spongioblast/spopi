@@ -1,6 +1,6 @@
 [package]
 name = "spopi"
-version = "0.7.5"
+version = "0.7.6"
 description = "SPOPI - desktop IDE-lite for the Pi coding agent"
 authors = ["spongioblast"]
 edition = "2021"

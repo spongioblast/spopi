@@ -1882,8 +1882,10 @@
     "noServerMetrics": "No model-server metrics",
     "thinkingBudgetTitle": "Cycle the thinking token budget for this thinking level",
     "outTitle": "output tokens this prompt · {thinking} thinking · {chars} text chars",
-    "tpsEstimated": "estimated from output ÷ generation window",
+    "tpsEstimated": "estimated from output tokens ÷ streamed generation (first token to last)",
     "kvCache": "KV cache {pct}%",
+    "kvCacheRetained": "KV cache {pct}% · with history",
+    "kvCacheRetainedTitle": "Occupied KV pages, including cached history from earlier prompts",
     "kvPeak": "peak {pct}%"
   },
   "keybindings": {

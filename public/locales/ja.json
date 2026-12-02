@@ -1882,8 +1882,10 @@
     "noServerMetrics": "モデルサーバーのメトリクスなし",
     "thinkingBudgetTitle": "この思考レベルの思考トークン予算を切り替える",
     "outTitle": "このプロンプトの出力トークン · 思考 {thinking} · テキスト {chars} 文字",
-    "tpsEstimated": "出力 ÷ 生成時間からの推定",
+    "tpsEstimated": "出力トークン ÷ ストリーム生成（最初のトークンから最後まで）からの推定",
     "kvCache": "KV キャッシュ {pct}%",
+    "kvCacheRetained": "KV キャッシュ {pct}% · 履歴を含む",
+    "kvCacheRetainedTitle": "過去のプロンプトの保持履歴を含む、使用中の KV ページ",
     "kvPeak": "ピーク {pct}%"
   },
   "keybindings": {

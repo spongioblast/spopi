@@ -1882,8 +1882,10 @@
     "noServerMetrics": "没有模型服务器指标",
     "thinkingBudgetTitle": "切换此思考级别的思考令牌预算",
     "outTitle": "本次提示的输出 token · 思考 {thinking} · 文本 {chars} 字符",
-    "tpsEstimated": "按输出 ÷ 生成时长估算",
+    "tpsEstimated": "由输出 token ÷ 流式生成（从第一个到最后一个 token）估算",
     "kvCache": "KV 缓存 {pct}%",
+    "kvCacheRetained": "KV 缓存 {pct}% · 含历史",
+    "kvCacheRetainedTitle": "已占用的 KV 页，包括先前提示的缓存历史",
     "kvPeak": "峰值 {pct}%"
   },
   "keybindings": {
