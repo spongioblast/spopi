@@ -90,8 +90,15 @@ describe("verify skills", () => {
       },
       { cwd: "/p" },
     );
-    expect(screens).toEqual(["/p"]);
-    expect(started).toEqual(["/p"]);
+    await toolCall?.(
+      {
+        toolName: "powershell",
+        input: { command: "agent-browser open http://127.0.0.1:5173" },
+      },
+      { cwd: "/ps" },
+    );
+    expect(screens).toEqual(["/p", "/ps"]);
+    expect(started).toEqual(["/p", "/ps"]);
   });
 
   it("starts no browser of its own for close or an attached browser", async () => {

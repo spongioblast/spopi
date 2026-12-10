@@ -91,6 +91,20 @@ fn windows_default_falls_back_to_powershell_when_git_bash_missing() {
 }
 
 #[test]
+fn windows_powershell_prefers_pwsh_7_over_windows_powershell() {
+    let probe = fake_fs(&[
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+    ]);
+    let shell = resolve_windows_profile(ShellProfileId::PowerShell, &probe).unwrap();
+    assert_eq!(
+        shell.program,
+        PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe")
+    );
+    assert_eq!(shell.args, vec!["-NoLogo".to_string()]);
+}
+
+#[test]
 fn windows_default_falls_back_to_cmd_when_git_and_powershell_missing() {
     let probe = fake_fs(&[r"C:\Windows\System32\cmd.exe"]);
     let shell = resolve_windows_profile(ShellProfileId::Default, &probe).unwrap();

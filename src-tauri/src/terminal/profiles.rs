@@ -364,8 +364,8 @@ fn resolve_git_bash(probe: &dyn ShellProbe) -> Result<ResolvedShell, ProfileErro
 
 fn resolve_powershell(probe: &dyn ShellProbe) -> Result<ResolvedShell, ProfileError> {
     let candidates = [
-        PathBuf::from("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
         PathBuf::from("C:\\Program Files\\PowerShell\\7\\pwsh.exe"),
+        PathBuf::from("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
     ];
     for program in candidates {
         if probe.is_valid_executable(&program) {

@@ -9,6 +9,7 @@ import { ensureScratchDirectory } from "../scratch-dir";
 
 export const BROWSER_CLI = "agent-browser";
 const BROWSER_TIMEOUT_MS = 20_000;
+const SHELL_TOOL_NAMES = new Set(["bash", "powershell"]);
 
 export type VerifySkillDeps = {
   onPath: (command: string) => boolean;
@@ -117,7 +118,7 @@ export function registerVerifySkills(
 
   pi.on("tool_call", async (event, ctx) => {
     if (!deps.enabled()) return;
-    if (event.toolName !== "bash") return;
+    if (!SHELL_TOOL_NAMES.has(event.toolName)) return;
     const command = (event.input as { command?: unknown }).command;
     if (!mentionsBrowserCli(command)) return;
     // The skill saves screenshots under `.pi/tmp/screens/`. Creating it here first

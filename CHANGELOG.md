@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.7
+
+### Features
+
+- Settings → Advanced Configuration → `AGENTS.md` now shows a starter placeholder covering machine hardware, toolchains, and working rules.
+
+### Fixes
+
+- The PowerShell terminal profile on Windows now prefers PowerShell 7 (`pwsh.exe`) over Windows PowerShell 5.1, matching Pi.
+- `spopi-verify` now also prepares `.pi/tmp/screens/` and starts `agent-browser` detached when Pi uses the optional `powershell` tool instead of `bash`.
+
 ## 0.7.6
 
 ### Features
