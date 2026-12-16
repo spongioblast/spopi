@@ -5,11 +5,14 @@
 ### Features
 
 - Settings → Advanced Configuration → `AGENTS.md` now shows a starter placeholder covering machine hardware, toolchains, and working rules.
+- Settings → Models: an existing custom provider can detect models its server serves, add the new ones with the server's context window, and see when a saved context window differs from the server.
 
 ### Fixes
 
 - The PowerShell terminal profile on Windows now prefers PowerShell 7 (`pwsh.exe`) over Windows PowerShell 5.1, matching Pi.
 - `spopi-verify` now also prepares `.pi/tmp/screens/` and starts `agent-browser` detached when Pi uses the optional `powershell` tool instead of `bash`.
+- Cockpit's tokens per second for a ninfer server that publishes decode-time counters is the real decode speed. A prompt with many model calls used to divide its output by the whole span from first to last token, tool runs and prefills included (21 t/s shown for a 47 t/s run).
+- Saving settings no longer fails with "Cannot acquire settings lock: Access is denied" when it overlaps with Pi releasing the same lock on Windows.
 
 ## 0.7.6
 
