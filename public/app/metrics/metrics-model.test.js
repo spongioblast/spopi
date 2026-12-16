@@ -12,6 +12,7 @@ import {
 } from "./metrics-model.js";
 import { statChips } from "./metrics-overlay-paint.js";
 import { logRowSpecs } from "./metrics-overlay-view.js";
+import { promptView } from "./metrics-prompt-view.js";
 
 const SAMPLE = [
   "# HELP vllm:num_requests_running Number of running requests",
@@ -109,6 +110,70 @@ const NINFER_SAMPLE = [
   "ninfer_request_duration_seconds_sum 3.4846606",
   "ninfer_request_duration_seconds_count 5",
 ].join("\n");
+
+describe("ninfer decode counters", () => {
+  const scrape = (
+    /** @type {number} */ seconds,
+    /** @type {number} */ tokens,
+    /** @type {number} */ live,
+  ) =>
+    parseVllmMetrics(
+      [
+        `ninfer_generation_tokens_total ${live}`,
+        `ninfer_request_decode_seconds_total ${seconds}`,
+        `ninfer_request_decode_tokens_total ${tokens}`,
+      ].join("\n"),
+    );
+
+  it("takes decode speed from settled decode time, not the wall-clock window", () => {
+    const before = scrape(10, 400, 410);
+    const after = scrape(30, 1400, 2900);
+    expect(after.requestDecodeTimeSum).toBe(30);
+    expect(after.requestGenerationTokensSum).toBe(1400);
+    const rates = deriveServerRates(before, after, 120_000);
+    expect(rates.decodeFromCounters).toBe(true);
+    expect(rates.decodeTps).toBeCloseTo(50, 6);
+    expect(rates.deltas.decodeTokens).toBe(1000);
+    expect(rates.deltas.genTokens).toBe(2490);
+  });
+
+  it("rates a multi-call prompt by its settled tokens, not tokens of a call still running", () => {
+    const engine = {
+      genTokens: 2500,
+      promptTokens: 0,
+      promptCached: 0,
+      decodeTime: 20,
+      decodeTokens: 1000,
+      promptCompute: 0,
+      prefillTime: 0,
+      ttftSum: 0,
+      ttftCount: 0,
+      queueTime: 0,
+      queueCount: 0,
+      prefillCount: 0,
+      drafts: 0,
+      draftTokens: 0,
+      accepted: 0,
+      kvPeak: 0,
+    };
+    const view = promptView(
+      {
+        id: 6,
+        startedAt: 0,
+        finishedAt: 5_400_000,
+        firstDeltaAt: 1,
+        lastDeltaAt: 5_337_000,
+        deltas: 900,
+        engine,
+      },
+      5_400_000,
+      false,
+    );
+    expect(view?.engine?.decodeTps).toBeCloseTo(50, 6);
+    expect(view?.decodeTps).toBeCloseTo(50, 6);
+    expect(view?.engine?.meanItlMs).toBeCloseTo(20, 6);
+  });
+});
 
 describe("ninfer metrics parsing", () => {
   it("maps ninfer counters onto the same sample fields", () => {

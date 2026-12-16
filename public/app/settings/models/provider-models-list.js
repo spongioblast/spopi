@@ -1,4 +1,4 @@
-// ABOUTME: The Models section of one provider: rows with picker switches, health, badges, and a "…" menu.
+// ABOUTME: The Models section of one provider: rows, picker switches, and Detect models for a custom server.
 // ABOUTME: Pi decides which models can be switched on; this list only asks it to change visibility.
 
 import { t } from "../../i18n/i18n.js";
@@ -8,6 +8,7 @@ import { formatContextTokens } from "../settings-custom-provider.js";
 import { asConfigOpResponse } from "./config-op-response.js";
 import { modelBadges } from "./model-draft.js";
 import { HEALTH_CHECK_TIMEOUT_MS } from "./model-health.js";
+import { openProviderModelsDetect } from "./provider-models-detect.js";
 
 /**
  * @typedef {import("./provider-editor.js").ProviderEditorDeps} ProviderEditorDeps
@@ -19,6 +20,8 @@ import { HEALTH_CHECK_TIMEOUT_MS } from "./model-health.js";
  * @property {ProviderEditorDeps} deps
  * @property {(providerName: string, index: number | null, options?: { runSetup?: boolean }) => void} openModel
  * @property {(providerName: string, index: number) => Promise<void>} deleteModel
+ * @property {(providerName: string, modelId: string, contextWindow: number) => Promise<boolean>} setModelContext
+ * @property {() => boolean} [hasUnsavedChanges]
  */
 
 /**
@@ -31,7 +34,7 @@ export function renderProviderModelsList(
   main,
   providerName,
   entry,
-  { deps, openModel, deleteModel },
+  { deps, openModel, deleteModel, setModelContext, hasUnsavedChanges },
 ) {
   const { view } = deps;
   const models = entry.models || [];
@@ -48,6 +51,25 @@ export function renderProviderModelsList(
   addBtn.addEventListener("click", () => openModel(providerName, null));
   header.append(title, addBtn);
   section.appendChild(header);
+  const catalog = new Map(
+    (deps.catalogModels?.(providerName) ?? []).map((model) => [model.id, model]),
+  );
+  if (models.length > 0) renderModelsHeaderStatus(deps, header, providerName, models, catalog);
+  if (entry.baseUrl) {
+    const detectBtn = document.createElement("button");
+    detectBtn.type = "button";
+    detectBtn.className = "models-model-detect ui-button ui-button--ghost ui-button--sm";
+    detectBtn.textContent = t("models.detect");
+    addBtn.after(detectBtn);
+    detectBtn.addEventListener("click", () => {
+      void openProviderModelsDetect(section, detectBtn, {
+        deps,
+        providerName,
+        setModelContext,
+        hasUnsavedChanges,
+      });
+    });
+  }
   if (models.length === 0) {
     const empty = document.createElement("p");
     empty.className = "models-config-models-empty";
@@ -56,10 +78,6 @@ export function renderProviderModelsList(
     main.appendChild(section);
     return;
   }
-  const catalog = new Map(
-    (deps.catalogModels?.(providerName) ?? []).map((model) => [model.id, model]),
-  );
-  renderModelsHeaderStatus(deps, header, providerName, models, catalog);
   const list = document.createElement("ul");
   list.className = "models-config-models-list";
   const highlight = view.highlight?.provider === providerName ? view.highlight.modelId : "";

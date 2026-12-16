@@ -8,6 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const SETTINGS_LOCK_STALE_MS: u64 = 10_000;
 const SETTINGS_LOCK_RETRY_DELAY_MS: u64 = 20;
 const SETTINGS_LOCK_MAX_ATTEMPTS: usize = 750;
+// Windows answers create_dir with Access denied while a just-removed lock dir is
+// still delete-pending (another handle open), so a short run of denials is contention.
+const SETTINGS_LOCK_MAX_DENIED: usize = 50;
 
 fn settings_lock_dir(settings_path: &Path) -> PathBuf {
     let mut name = settings_path.as_os_str().to_string_lossy().into_owned();
@@ -25,6 +28,7 @@ pub(crate) fn with_settings_lock<R>(
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Cannot create settings dir: {error}"))?;
     }
+    let mut denied = 0;
     for _ in 0..SETTINGS_LOCK_MAX_ATTEMPTS {
         match std::fs::create_dir(&lock_dir) {
             Ok(()) => {
@@ -55,6 +59,13 @@ pub(crate) fn with_settings_lock<R>(
                 }
                 thread::sleep(Duration::from_millis(SETTINGS_LOCK_RETRY_DELAY_MS));
             }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    && denied < SETTINGS_LOCK_MAX_DENIED =>
+            {
+                denied += 1;
+                thread::sleep(Duration::from_millis(SETTINGS_LOCK_RETRY_DELAY_MS));
+            }
             Err(error) => return Err(format!("Cannot acquire settings lock: {error}")),
         }
     }
@@ -70,23 +81,26 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn two_threads_do_not_lose_an_increment() {
+    fn contending_threads_do_not_lose_an_increment() {
         let dir = tempfile::tempdir().unwrap();
         let path = Arc::new(dir.path().join("settings.json"));
         std::fs::write(&*path, "{}\n").unwrap();
         let mut handles = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..8 {
             let path = Arc::clone(&path);
             handles.push(thread::spawn(move || {
-                with_settings_lock(&path, || {
-                    let text = std::fs::read_to_string(&*path).unwrap_or_else(|_| "{}".into());
-                    let mut value: serde_json::Value =
-                        serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({}));
-                    let count = value.get("n").and_then(|item| item.as_u64()).unwrap_or(0);
-                    value["n"] = serde_json::json!(count + 1);
-                    std::fs::write(&*path, value.to_string()).unwrap();
-                })
-                .unwrap();
+                for _ in 0..20 {
+                    with_settings_lock(&path, || {
+                        let text =
+                            std::fs::read_to_string(&*path).unwrap_or_else(|_| "{}".into());
+                        let mut value: serde_json::Value = serde_json::from_str(&text)
+                            .unwrap_or_else(|_| serde_json::json!({}));
+                        let count = value.get("n").and_then(|item| item.as_u64()).unwrap_or(0);
+                        value["n"] = serde_json::json!(count + 1);
+                        std::fs::write(&*path, value.to_string()).unwrap();
+                    })
+                    .unwrap();
+                }
             }));
         }
         for handle in handles {
@@ -94,6 +108,6 @@ mod tests {
         }
         let text = std::fs::read_to_string(&*path).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["n"], 2);
+        assert_eq!(value["n"], 160);
     }
 }

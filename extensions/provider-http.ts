@@ -21,6 +21,8 @@ import {
   serverFromModels,
 } from "./provider-parse.ts";
 
+export { serverFromModels };
+
 export async function timedFetch(
   fetchImpl: FetchLike,
   url: string,

@@ -45,6 +45,7 @@ import { readNinferMetric } from "./ninfer-metrics.js";
  *   promptTokens: number,
  *   promptCached: number,
  *   decodeTime: number,
+ *   decodeTokens: number,
  *   promptCompute: number,
  *   prefillTime: number,
  *   ttftSum: number,
@@ -391,6 +392,8 @@ export function deriveServerRates(previous, next, dtMs) {
       promptTokens: prompt,
       promptCached: cached,
       decodeTime,
+      // Settled with decodeTime; genTokens also counts requests still running.
+      decodeTokens: requestGenTokens,
       promptCompute: prefill,
       prefillTime,
       ttftSum: ttft,

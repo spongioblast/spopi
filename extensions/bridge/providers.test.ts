@@ -2,7 +2,7 @@
 // ABOUTME: Each operation is called on its handler with a temporary Pi agent directory.
 // @vitest-environment node
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,29 @@ async function loadConfigWithTempHome() {
     }
   }
   return { home, handleSpopiConfig, handlers };
+}
+
+function writeModels(home: string, doc: unknown) {
+  const dir = join(home, ".pi", "agent");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "models.json"), `${JSON.stringify(doc, null, 2)}\n`);
+}
+
+function stubModelsFetch(payload: unknown) {
+  const fetchImpl = vi.fn(async (url: string) => {
+    if (String(url).includes("/v1/models")) {
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = fetchImpl as unknown as typeof fetch;
+  return () => {
+    globalThis.fetch = original;
+  };
 }
 
 afterEach(() => {
@@ -209,6 +232,158 @@ describe("spopi config custom provider operations", () => {
       });
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("detects configured models and a context window that drifted", async () => {
+    const { home, handleSpopiConfig } = await loadConfigWithTempHome();
+    writeModels(home, {
+      providers: {
+        local: {
+          baseUrl: "http://127.0.0.1:8000/v1",
+          api: "openai-completions",
+          apiKey: "none",
+          models: [
+            { id: "deepseek-x", contextWindow: 409600, maxTokens: 8192 },
+            { id: "same-model", contextWindow: 131072 },
+          ],
+        },
+      },
+    });
+    const restore = stubModelsFetch({
+      object: "list",
+      data: [
+        { id: "deepseek-x", max_model_len: 524288, owned_by: "vllm" },
+        { id: "same-model", context_window: 131072, owned_by: "vllm" },
+        { id: "qwen-next", context_window: 131072, owned_by: "vllm" },
+        { id: "whisper-large", max_model_len: 448, owned_by: "vllm" },
+      ],
+    });
+    try {
+      const result = await handleSpopiConfig("detect_provider_models", { provider: "local" }, {});
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          server: "vllm",
+          models: [
+            { id: "deepseek-x", contextWindow: 524288, configured: true },
+            { id: "same-model", contextWindow: 131072, configured: true },
+            { id: "qwen-next", contextWindow: 131072, configured: false },
+          ],
+          mismatches: [{ id: "deepseek-x", saved: 409600, served: 524288 }],
+        },
+      });
+      const ids = (result as { data?: { models?: Array<{ id: string }> } }).data?.models?.map(
+        (model) => model.id,
+      );
+      expect(ids).not.toContain("whisper-large");
+    } finally {
+      restore();
+    }
+  });
+
+  it("appends newly served models and leaves the saved provider entry alone", async () => {
+    const { home, handleSpopiConfig } = await loadConfigWithTempHome();
+    const existingModel = {
+      id: "deepseek-x",
+      name: "DeepSeek",
+      contextWindow: 409600,
+      maxTokens: 8192,
+      reasoning: true,
+    };
+    writeModels(home, {
+      providers: {
+        local: {
+          baseUrl: "http://127.0.0.1:8000/v1",
+          api: "openai-completions",
+          apiKey: "none",
+          authHeader: true,
+          compat: { supportsDeveloperRole: false },
+          models: [existingModel],
+        },
+        other: { baseUrl: "http://other.example/v1", models: [{ id: "keep" }] },
+      },
+    });
+    const registry = {
+      runtime: { credentials: { modify: vi.fn(), delete: vi.fn() } },
+      refresh: vi.fn(async () => undefined),
+      getAll: vi.fn(() => []),
+      getAvailable: vi.fn(async () => []),
+      getProviderAuthStatus: vi.fn(() => ({ configured: false, source: "none", label: "" })),
+      getProviderDisplayName: vi.fn((provider: string) => provider),
+    };
+    const restore = stubModelsFetch({
+      object: "list",
+      data: [
+        { id: "deepseek-x", max_model_len: 524288, owned_by: "vllm" },
+        { id: "qwen-next", context_window: 131072, max_tokens: 4096, owned_by: "vllm" },
+      ],
+    });
+    try {
+      const result = await handleSpopiConfig(
+        "add_provider_models",
+        { provider: "local", modelIds: ["qwen-next", "deepseek-x", "missing"] },
+        { modelRegistry: registry as never },
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        data: { added: ["qwen-next"], server: "vllm", refreshed: true },
+      });
+      const saved = JSON.parse(readFileSync(join(home, ".pi", "agent", "models.json"), "utf8"));
+      expect(saved.providers.local).toMatchObject({
+        baseUrl: "http://127.0.0.1:8000/v1",
+        api: "openai-completions",
+        apiKey: "none",
+        authHeader: true,
+        compat: { supportsDeveloperRole: false },
+      });
+      expect(saved.providers.local.models[0]).toEqual(existingModel);
+      expect(saved.providers.local.models[1]).toMatchObject({
+        id: "qwen-next",
+        contextWindow: 131072,
+        maxTokens: 4096,
+      });
+      expect(saved.providers.local.models).toHaveLength(2);
+      expect(saved.providers.other).toEqual({
+        baseUrl: "http://other.example/v1",
+        models: [{ id: "keep" }],
+      });
+      expect(registry.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("rejects adding models that are unknown or already configured", async () => {
+    const { home, handleSpopiConfig } = await loadConfigWithTempHome();
+    writeModels(home, {
+      providers: {
+        local: {
+          baseUrl: "http://127.0.0.1:8000/v1",
+          api: "openai-completions",
+          apiKey: "none",
+          models: [{ id: "deepseek-x", contextWindow: 409600 }],
+        },
+      },
+    });
+    const before = readFileSync(join(home, ".pi", "agent", "models.json"), "utf8");
+    const restore = stubModelsFetch({
+      object: "list",
+      data: [{ id: "deepseek-x", max_model_len: 524288 }],
+    });
+    try {
+      const result = await handleSpopiConfig(
+        "add_provider_models",
+        { provider: "local", modelIds: ["deepseek-x", "missing"] },
+        {},
+      );
+      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        error: expect.stringMatching(/No new models to add/),
+      });
+      expect(readFileSync(join(home, ".pi", "agent", "models.json"), "utf8")).toBe(before);
+    } finally {
+      restore();
     }
   });
 

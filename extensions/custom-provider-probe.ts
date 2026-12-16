@@ -41,6 +41,7 @@ export {
   checkProviderAccess,
   detectProviderProtocol,
   fetchUpstreamModels,
+  serverFromModels,
   testProviderConnectivity,
 } from "./provider-http.ts";
 

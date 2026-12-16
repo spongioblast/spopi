@@ -70,6 +70,14 @@ export function readNinferMetric(server, name, value, kv) {
     case "request_queue_seconds_count":
       server.requestQueueTimeCount = value;
       break;
+    // First-to-last output token time of settled requests and the tokens after
+    // the first, so decode speed leaves out queue, preparation and prefill.
+    case "request_decode_seconds_total":
+      server.requestDecodeTimeSum = value;
+      break;
+    case "request_decode_tokens_total":
+      server.requestGenerationTokensSum = value;
+      break;
     default:
       break;
   }

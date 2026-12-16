@@ -296,7 +296,8 @@
   font-size: var(--font-size-md);
 }
 
-.models-config-models-header .models-model-add {
+.models-config-models-header .models-model-add,
+.models-config-models-header .models-model-detect {
   width: auto;
 }
 
@@ -571,6 +572,56 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.models-detect {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-glass);
+  font-size: var(--font-size-sm);
+}
+
+.models-detect-head {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.models-detect p {
+  margin: 0;
+}
+
+.models-detect-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.models-detect-row label,
+.models-detect-mismatch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.models-detect-mismatch {
+  justify-content: space-between;
+}
+
+.models-detect-context,
+.models-detect-hint {
+  color: var(--text-secondary);
+}
+
+.models-detect-error {
+  color: var(--danger);
 }
 
 .models-config-model-label {

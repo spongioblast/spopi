@@ -296,7 +296,33 @@ export function createProviderEditor(deps) {
     queueMicrotask(() => {
       if (api.isConnected) enhanceSelect(api);
     });
-    renderProviderModelsList(main, providerName, entry, { deps, openModel, deleteModel });
+    renderProviderModelsList(main, providerName, entry, {
+      deps,
+      openModel,
+      deleteModel,
+      hasUnsavedChanges,
+      setModelContext,
+    });
+  }
+
+  /**
+   * Writes one model's context window from the server's report.
+   * A larger maxTokens is lowered so it cannot exceed the new window.
+   * @param {string} providerName
+   * @param {string} modelId
+   * @param {number} contextWindow
+   */
+  async function setModelContext(providerName, modelId, contextWindow) {
+    const base = readBase();
+    const model = base?.providers[providerName]?.models?.find((item) => item.id === modelId);
+    if (!base || !model || !Number.isFinite(contextWindow) || contextWindow <= 0) return false;
+    model.contextWindow = contextWindow;
+    if (typeof model.maxTokens === "number" && model.maxTokens > contextWindow) {
+      model.maxTokens = contextWindow;
+    }
+    const ok = await persistConfig(base);
+    if (ok) deps.renderModelsConfigLayout();
+    return ok;
   }
 
   /**

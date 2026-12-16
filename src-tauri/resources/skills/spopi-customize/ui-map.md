@@ -365,7 +365,8 @@ Generated. Do not edit by hand. Paths are relative to the shipped UI folder; the
 - `app/settings/models/oauth.js` — Models settings OAuth login, Codex logout, and the provider picker.
 - `app/settings/models/provider-editor.js` — Edits one models.json provider: its fields, key, and rename, and composes the model flow.
 - `app/settings/models/provider-key-row.js` — The Key row of a custom provider: where its key comes from, plus Replace, Remove, Move.
-- `app/settings/models/provider-models-list.js` — The Models section of one provider: rows with picker switches, health, badges, and a "…" menu.
+- `app/settings/models/provider-models-detect.js` — The Detect models panel under a custom provider's Models list.
+- `app/settings/models/provider-models-list.js` — The Models section of one provider: rows, picker switches, and Detect models for a custom server.
 - `app/settings/models/providers.js` — Provider rows and model lists on the Models settings page.
 - `app/settings/phone-allow.js` — Allowed sources for phone access: parsing, checking, and the default for an interface.
 - `app/settings/phone-firewall.js` — What the Windows Firewall row on Settings → Phone access says, and which button it offers.

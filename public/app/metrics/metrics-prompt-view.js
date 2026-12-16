@@ -121,13 +121,11 @@ function fullPromptShare(promptTokens = 0, cachedTokens = 0) {
  */
 function engineView(stats) {
   if (!stats) return null;
+  const decodeMeasured = stats.decodeTime > 0.02 && stats.decodeTokens > 0;
   return {
-    decodeTps: stats.decodeTime > 0.02 ? stats.genTokens / stats.decodeTime : 0,
+    decodeTps: decodeMeasured ? stats.decodeTokens / stats.decodeTime : 0,
     prefillTps: stats.prefillTime > 0.02 ? stats.promptCompute / stats.prefillTime : 0,
-    meanItlMs:
-      stats.decodeTime > 0.02 && stats.genTokens > 0
-        ? (stats.decodeTime / stats.genTokens) * 1000
-        : 0,
+    meanItlMs: decodeMeasured ? (stats.decodeTime / stats.decodeTokens) * 1000 : 0,
     meanTtftMs: stats.ttftCount > 0 ? (stats.ttftSum / stats.ttftCount) * 1000 : 0,
     meanQueueMs: stats.queueCount > 0 ? (stats.queueTime / stats.queueCount) * 1000 : 0,
     meanPrefillMs: stats.prefillCount > 0 ? (stats.prefillTime / stats.prefillCount) * 1000 : 0,
@@ -204,8 +202,9 @@ export function promptView(source, at, isActive) {
     retries: source.retries || 0,
     clientTps,
     engine,
-    // Decode-time counters when the engine published them (vLLM). Otherwise
-    // Pi's output over the streamed gap. ninfer leaves decode time at 0.
+    // Decode-time counters when the engine publishes them (vLLM, ninfer with
+    // request_decode_*). Otherwise Pi's output over the streamed gap, which in
+    // a multi-call prompt also spans tool runs and each call's prefill.
     decodeTps: fromDecodeCounters && engine ? engine.decodeTps : clientTps,
     callOutputs: [...(source.callOutputs || [])],
     tools: (source.tools || []).slice(-PROMPT_TOOLS_LIMIT).map((tool) => ({
